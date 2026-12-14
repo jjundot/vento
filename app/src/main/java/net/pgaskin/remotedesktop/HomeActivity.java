@@ -398,7 +398,14 @@ public final class HomeActivity extends AppCompatActivity {
      * the two must be the same document.
      */
     private void openConnection(Connection conn) {
-        startActivity(SessionActivity.intentFor(this, conn.id()));
+        // On a phone with no desktop mode the session would otherwise open
+        // mirrored at the phone's shape; SecondaryDisplay asks for the
+        // monitor instead, and is a plain start when there is none (or the
+        // setting is off). Finishing this screen is what leaves the phone
+        // showing the list again from the launcher while the session runs
+        // on the monitor.
+        SecondaryDisplay.start(this, SessionActivity.intentFor(this, conn.id()),
+                SecondaryDisplay.external(this));
         finishAndRemoveTask();
     }
 

@@ -13,6 +13,8 @@ import com.google.android.material.color.MaterialColors;
 import com.google.android.material.radiobutton.MaterialRadioButton;
 import android.content.Context;
 import android.content.Intent;
+import android.hardware.display.DisplayManager;
+import android.view.Display;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -57,6 +59,13 @@ public final class SessionActivity extends Activity
         implements SessionView.Host, ConnectionPanel.Host, PromptDialogs.Host {
 
     public static final String EXTRA_CONNECTION = "connection"; // else a bare address
+
+    /**
+     * The external display this session was asked to open on
+     * ({@link SecondaryDisplay}), or absent. Only for checking where the
+     * window actually landed: a mirror-mode ROM may ignore the request.
+     */
+    public static final String EXTRA_TARGET_DISPLAY = "targetDisplay";
 
     private static final String TAG = "SessionActivity";
 
@@ -280,9 +289,78 @@ public final class SessionActivity extends Activity
         }
     }
 
+    /**
+     * Whether the window landed on the external display it was asked for,
+     * checked once per window. A ROM in mirror mode may start the activity
+     * on the phone screen despite {@code setLaunchDisplayId}; nothing in
+     * code can force it from here (the fallback would be hosting the
+     * session in a {@code Presentation} instead of an activity), so the
+     * miss is said out loud and logged rather than left as a session at the
+     * phone's shape with no explanation.
+     */
+    private boolean targetDisplayChecked;
+
+    private void checkTargetDisplay() {
+        if (targetDisplayChecked) {
+            return;
+        }
+        final int target = getIntent().getIntExtra(EXTRA_TARGET_DISPLAY, -1);
+        if (target < 0) {
+            return;
+        }
+        targetDisplayChecked = true;
+        // Consume the extra so a recreated window does not check again.
+        getIntent().removeExtra(EXTRA_TARGET_DISPLAY);
+        final int actual = SecondaryDisplay.currentId(this);
+        Log.i(TAG, "session window on display " + actual
+                + " (asked for " + target + ")");
+        // Only a miss if the asked-for display is still there: after an
+        // unplug the system recreates this window on the phone screen,
+        // which is the disconnect path, not the ROM ignoring the request.
+        final DisplayManager dm = getSystemService(DisplayManager.class);
+        if (actual != target && dm != null && dm.getDisplay(target) != null) {
+            Toast.makeText(this, R.string.session_secondary_display_missed,
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /**
+     * An external display going away mid-session. The system moves this
+     * task to the phone screen (recreating the activity, which re-attaches
+     * to the running session) or leaves it paused; either way the
+     * connection itself belongs to {@link Session} and the foreground
+     * service, not to this window, so nothing here disconnects. The
+     * listener only says what happened, since a desktop vanishing without
+     * a word reads as a crash.
+     */
+    private final DisplayManager.DisplayListener displayListener =
+            new DisplayManager.DisplayListener() {
+                @Override
+                public void onDisplayAdded(int displayId) {
+                }
+
+                @Override
+                public void onDisplayRemoved(int displayId) {
+                    final int target = getIntent().getIntExtra(EXTRA_TARGET_DISPLAY, -1);
+                    if (displayId == target
+                            || displayId == SecondaryDisplay.currentId(SessionActivity.this)) {
+                        Log.i(TAG, "display " + displayId
+                                + " removed; session kept running");
+                        Toast.makeText(SessionActivity.this,
+                                R.string.session_secondary_display_removed,
+                                Toast.LENGTH_LONG).show();
+                    }
+                }
+
+                @Override
+                public void onDisplayChanged(int displayId) {
+                }
+            };
+
     @Override
     protected void onResume() {
         super.onResume();
+        checkTargetDisplay();
         refreshSettings();
         if (awaitingSetup != null) {
             // The window was set up in onCreate, from an answer that may have
@@ -508,7 +586,11 @@ public final class SessionActivity extends Activity
         }
         final WindowInsetsController bars = getWindow().getInsetsController();
         if (bars != null) {
-            if (AppSettings.immersive(this)) {
+            // On an external display the bars are always hidden, whatever
+            // the setting: a monitor has no status bar of its own to keep,
+            // and every pixel of it is desktop (3440x1440 point to point).
+            if (AppSettings.immersive(this)
+                    || SecondaryDisplay.currentId(this) != Display.DEFAULT_DISPLAY) {
                 // Sticky immersive: a swipe shows the bars briefly and they hide
                 // again on their own, so a gesture at the edge of the desktop
                 // does not leave them shown.
@@ -536,6 +618,10 @@ public final class SessionActivity extends Activity
     protected void onStart() {
         super.onStart();
         started = true;
+        final DisplayManager dm = getSystemService(DisplayManager.class);
+        if (dm != null) {
+            dm.registerDisplayListener(displayListener, null);
+        }
         // Here rather than in onCreate, so that changing the setting applies to
         // the running session, as the immersive setting does in
         // onWindowFocusChanged.
@@ -568,6 +654,10 @@ public final class SessionActivity extends Activity
     protected void onStop() {
         super.onStop();
         started = false;
+        final DisplayManager dm = getSystemService(DisplayManager.class);
+        if (dm != null) {
+            dm.unregisterDisplayListener(displayListener);
+        }
         if (view != null) {
             view.suspendInput();
         }

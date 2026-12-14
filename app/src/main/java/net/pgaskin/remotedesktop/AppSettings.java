@@ -23,6 +23,7 @@ public final class AppSettings {
     public static final String KEY_HUD = "hud";                 // the diagnostic readout
     public static final String KEY_KEEP_AWAKE = "keepAwake";
     public static final String KEY_IMMERSIVE = "immersive";     // hide the system bars
+    public static final String KEY_SECONDARY_DISPLAY = "secondaryDisplay"; // sessions on a monitor
     public static final String KEY_PRIVATE_IME = "privateIme";  // the desktop as a password field
     public static final String KEY_PREVIEWS = "previews";       // a picture on the home card
     public static final String KEY_LIST_VIEW = "listView";      // the home screen as rows
@@ -58,6 +59,7 @@ public final class AppSettings {
         m.put(KEY_HUD, false);
         m.put(KEY_KEEP_AWAKE, true);
         m.put(KEY_IMMERSIVE, true);
+        m.put(KEY_SECONDARY_DISPLAY, true);
         m.put(KEY_PRIVATE_IME, false);
         m.put(KEY_PREVIEWS, true);
         m.put(KEY_LIST_VIEW, true);
@@ -109,6 +111,20 @@ public final class AppSettings {
 
     public static boolean immersive(Context ctx) {
         return get(ctx, KEY_IMMERSIVE);
+    }
+
+    /**
+     * Whether a session opens on an attached external display when there is
+     * one, rather than on the phone screen ({@link SecondaryDisplay}).
+     *
+     * <p>On by default: with no monitor attached it changes nothing, on DeX
+     * the session is already on the monitor, and on a phone with no desktop
+     * mode it is the difference between a desktop at the monitor's shape and
+     * a mirror of the phone's. Off is for a monitor that is a television
+     * showing something else, where the session belongs on the phone.
+     */
+    public static boolean secondaryDisplay(Context ctx) {
+        return get(ctx, KEY_SECONDARY_DISPLAY);
     }
 
     /**
