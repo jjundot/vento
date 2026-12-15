@@ -675,9 +675,27 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
     private long externalRequestedAt;
 
     public void setExternalDisplaySize(int w, int h) {
+        final boolean wasExternal = externalW > 0;
         externalW = w;
         externalH = h;
         externalRequestedAt = 0;
+        // No phone IME while the desktop is on a monitor (see
+        // SoftInput.setImeAllowed): this view stops being a text editor,
+        // the keyboard toggle goes away, and any keyboard already up is
+        // hidden. Back in the phone window the IME is allowed again, but
+        // not shown until asked for. restartInput makes the IME re-read
+        // onCheckIsTextEditor either way, dropping a connection opened
+        // before the move.
+        softInput.setImeAllowed(w <= 0);
+        if ((w > 0) != wasExternal) {
+            final InputMethodManager imm = getContext()
+                    .getSystemService(InputMethodManager.class);
+            if (imm != null) {
+                imm.restartInput(this);
+            }
+            syncToolbarState();
+            applyInsets();
+        }
         place();
         invalidate();
     }
@@ -1107,7 +1125,10 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
 
     @Override
     public boolean onCheckIsTextEditor() {
-        return true;
+        // Not on an external display: no phone IME there (see
+        // setExternalDisplaySize). Physical keyboard events are key
+        // events, not an input connection, and are unaffected.
+        return externalW <= 0;
     }
 
     /**
@@ -1123,6 +1144,9 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      */
     @Override
     public InputConnection onCreateInputConnection(EditorInfo out) {
+        if (externalW > 0) {
+            return null;
+        }
         final boolean privateIme = AppSettings.privateIme(getContext());
         out.inputType = privateIme
                 ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -1237,7 +1261,7 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      */
     @Override
     public void modifierPressed(ExtensionKeyboard.Key key) {
-        if (!AppSettings.modifierResetsIme(getContext())) {
+        if (externalW > 0 || !AppSettings.modifierResetsIme(getContext())) {
             return;
         }
         final InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
@@ -1368,7 +1392,11 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
                 softInput.toggleOverlay();
             }
             case TapRegions.KEYBOARD -> {
-                if (backend.viewOnly()) {
+                // No keyboard on an external display either: a touch on
+                // the phone capture surface maps into this region at the
+                // bottom of the desktop, which is how the phone IME kept
+                // appearing there uninvited.
+                if (backend.viewOnly() || externalW > 0) {
                     return false;
                 }
                 softInput.toggleKeyboard();
@@ -1437,9 +1465,15 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      * info bar shows an armed modifier.
      */
     private void syncToolbarState() {
+        // On an external display the keyboard button goes too (no phone
+        // IME there); disconnect, information and the mouse overlay stay.
         toolbar.setItems(backend.viewOnly()
                 ? List.of(Toolbar.standard().get(0), Toolbar.standard().get(1))
-                : Toolbar.standard());
+                : externalW > 0
+                        ? List.of(Toolbar.standard().get(0),
+                                Toolbar.standard().get(1),
+                                Toolbar.standard().get(3))
+                        : Toolbar.standard());
         toolbar.setActive(TapRegions.MOUSE, overlay.visible());
         toolbar.setActive(TapRegions.KEYBOARD, keyboard.visible());
     }

@@ -48,6 +48,17 @@ public final class InputCaptureView extends View {
     }
 
     /**
+     * Never a text editor: this surface forwards a physical mouse,
+     * keyboard and touch to the desktop on the monitor, and the phone
+     * IME must not rise over it. (The default is already false; stated
+     * because focusable-in-touch-mode is what an editor looks like.)
+     */
+    @Override
+    public boolean onCheckIsTextEditor() {
+        return false;
+    }
+
+    /**
      * Pointer capture exactly when the desktop view would ask for it in its
      * own window: the setting on, remote mode, this window focused. Called
      * on focus gain, on the Ctrl+Alt switch, and when settings return.
