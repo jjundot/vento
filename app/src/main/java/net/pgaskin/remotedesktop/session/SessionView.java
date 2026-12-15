@@ -565,7 +565,15 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
                 monitors = facts.monitors();
                 viewport.setFitSizes(fitSizes(monitors));
             }
-            follower.tick(activity(), facts.canResize());
+            // In a Presentation on an external display the activity's window
+            // is the phone's; the desktop belongs at this view's size, which
+            // is the monitor's (3440x1440 point to point).
+            if (getDisplay() != null
+                    && getDisplay().getDisplayId() != android.view.Display.DEFAULT_DISPLAY) {
+                follower.tickSize(getWidth(), getHeight(), facts.canResize());
+            } else {
+                follower.tick(activity(), facts.canResize());
+            }
             scheduler.postDelayed(this, SESSION_POLL_MS);
         }
     };

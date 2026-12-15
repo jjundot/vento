@@ -4,11 +4,9 @@
 package net.pgaskin.remotedesktop;
 
 import android.app.Activity;
-import android.app.ActivityOptions;
 import android.content.Context;
 import android.content.Intent;
 import android.hardware.display.DisplayManager;
-import android.os.Bundle;
 import android.util.Log;
 import android.view.Display;
 
@@ -17,22 +15,28 @@ import android.view.Display;
  *
  * <p>DeX and the like move the session window to the monitor themselves.
  * Phones without one (vivo's OriginOS, for example) mirror the phone screen
- * and leave the session there, at the phone's shape. Android itself can
- * still start an activity on a secondary display:
- * {@link ActivityOptions#setLaunchDisplayId} is a public API needing no
- * permission, so the home screen asks for the session there and the phone
- * keeps the connection list.
+ * and leave the session there, at the phone's shape.
+ *
+ * <p>Asking the system to start the session activity on the monitor
+ * ({@code ActivityOptions.setLaunchDisplayId}) does not work on OriginOS:
+ * verified on an X Fold5, the external display stops mirroring and goes
+ * black while the session window is composited on the phone screen, and
+ * {@code Activity.getDisplay()} still reports the target, so the miss is
+ * not even detectable that way. A {@link android.app.Presentation} window
+ * is the reliable route: it is created by the app directly on the
+ * presentation display, no activity launch involved. So the session
+ * activity stays on the phone as the control screen and hosts the desktop
+ * view in a Presentation on the monitor (see SessionActivity).
  *
  * <p>Only presentation displays count. A foldable's cover screen is a
  * secondary display too, and it is never where a session belongs, so a
  * display must be in {@link DisplayManager#DISPLAY_CATEGORY_PRESENTATION}
  * (or carry {@link Display#FLAG_PRESENTATION}) and not be the default one.
  *
- * <p>Whether the request is honoured is the vendor's choice: a mirror-mode
- * ROM may quietly start the activity on the phone screen anyway. That is
- * not detectable at launch time, so the intent carries the display asked
- * for ({@link SessionActivity#EXTRA_TARGET_DISPLAY}) and the session screen
- * compares it with the display it actually landed on.
+ * <p>The intent carries the display asked for
+ * ({@link SessionActivity#EXTRA_TARGET_DISPLAY}); the session screen
+ * decides there whether a Presentation is needed (it is not on DeX, where
+ * the activity is already on the monitor).
  */
 public final class SecondaryDisplay {
 
@@ -80,27 +84,41 @@ public final class SecondaryDisplay {
     }
 
     /**
-     * Start {@code intent} on {@code display}, or plainly when there is none.
-     *
-     * <p>The intent itself is unchanged apart from the target-display extra:
-     * the document identity {@link SessionActivity#intentFor} sets (action,
-     * data, {@code NEW_DOCUMENT}) is what makes a relaunch return to the
-     * running session's window, and extras take no part in it. No
-     * {@code NEW_TASK} either: a document launch already gets its own task,
-     * and on DeX, where the home screen is already on the monitor, asking
-     * for that same display is a no-op rather than a second window.
+     * Start {@code intent}, telling it which external display the desktop
+     * belongs on. The activity itself always starts normally (on the phone,
+     * or on the monitor under DeX); see the class comment for why
+     * {@code setLaunchDisplayId} is not used. Extras take no part in the
+     * document identity {@link SessionActivity#intentFor} sets, so a
+     * relaunch still returns to the running session's window.
      */
     public static void start(Activity from, Intent intent, Display display) {
-        if (display == null) {
-            from.startActivity(intent);
-            return;
+        if (display != null) {
+            intent.putExtra(SessionActivity.EXTRA_TARGET_DISPLAY,
+                    display.getDisplayId());
+            Log.i(TAG, "session for external display " + display.getDisplayId()
+                    + "; displays: " + dump(from));
         }
-        intent.putExtra(SessionActivity.EXTRA_TARGET_DISPLAY, display.getDisplayId());
-        final Bundle options = ActivityOptions.makeBasic()
-                .setLaunchDisplayId(display.getDisplayId())
-                .toBundle();
-        Log.i(TAG, "launching session on display " + display.getDisplayId());
-        from.startActivity(intent, options);
+        from.startActivity(intent);
+    }
+
+    /** Every display, for the log: id, name, state, flags, mode size. */
+    public static String dump(Context ctx) {
+        final DisplayManager dm = ctx.getSystemService(DisplayManager.class);
+        if (dm == null) {
+            return "no DisplayManager";
+        }
+        final StringBuilder out = new StringBuilder();
+        for (Display d : dm.getDisplays()) {
+            if (out.length() > 0) {
+                out.append("; ");
+            }
+            out.append(d.getDisplayId()).append(' ').append(d.getName())
+                    .append(" state=").append(d.getState())
+                    .append(" flags=0x").append(Integer.toHexString(d.getFlags()))
+                    .append(' ').append(d.getMode().getPhysicalWidth())
+                    .append('x').append(d.getMode().getPhysicalHeight());
+        }
+        return out.toString();
     }
 
     /** The display this activity's window is on, or the default display. */
