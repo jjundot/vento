@@ -116,6 +116,8 @@ public final class SessionActivity extends Activity
     private int presentationDisplayId = -1;
     private FrameLayout root;
     private TextView externalNote;
+    /** The phone-side input surface while the desktop is on the monitor. */
+    private InputCaptureView capture;
     private Connection connection; // non-null for a saved connection, which gets a preview
 
     /** Every open dialog on this screen, and the connection's prompt dialogs. */
@@ -313,11 +315,12 @@ public final class SessionActivity extends Activity
      * already on it (DeX). Returns whether the view was hosted there;
      * false leaves it for this window, as before.
      *
-     * <p>A Presentation window is focusable and receives the physical
-     * mouse and keyboard when they are on that display, pointer capture
-     * included, so input needs no forwarding in the normal case.
-     * {@link #dispatchKeyEvent} covers a keyboard whose focus stayed on
-     * the phone. Dialogs (disconnect, prompts, panel) belong to this
+     * <p>Input does not go to the Presentation window: verified on a vivo
+     * X Fold5, the Bluetooth mouse and keyboard stay on the phone display
+     * and never reach it. So this screen is the input surface instead
+     * ({@link InputCaptureView} for the mouse and touch,
+     * {@link #dispatchKeyEvent} for the keyboard), forwarding to the
+     * desktop view. Dialogs (disconnect, prompts, panel) belong to this
      * activity and show on the phone, which is where the user is looking
      * when they reach for them.
      */
@@ -350,8 +353,25 @@ public final class SessionActivity extends Activity
             }
             presentation.show();
             presentationDisplayId = target;
-            view.setFocusable(true);
-            view.requestFocus();
+            // One monitor at the monitor's size, whatever the connection
+            // asks for elsewhere: a desktop divided over simulated
+            // monitors fills this screen with half a desktop and a blank
+            // head. Session-scoped (never saved), and the view retries
+            // the size request until the far end grants it.
+            session.setLiveOption("Monitors", "1");
+            view.setExternalDisplaySize(display.getMode().getPhysicalWidth(),
+                    display.getMode().getPhysicalHeight());
+            capture = new InputCaptureView(this, view);
+            root.addView(capture, 0, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            view.setCursorModeListener(() -> {
+                if (capture != null) {
+                    capture.syncCapture();
+                }
+            });
+            capture.requestFocus();
+            capture.syncCapture();
             Log.i(TAG, "desktop in Presentation on display " + target + " ("
                     + display.getName() + ", "
                     + display.getMode().getPhysicalWidth() + "x"
@@ -373,6 +393,12 @@ public final class SessionActivity extends Activity
             if (view.getParent() instanceof android.view.ViewGroup parent) {
                 parent.removeView(view);
             }
+            if (capture != null) {
+                root.removeView(capture);
+                capture = null;
+            }
+            view.setCursorModeListener(null);
+            view.setExternalDisplaySize(0, 0);
             presentation = null;
             presentationDisplayId = -1;
             return false;
@@ -404,6 +430,14 @@ public final class SessionActivity extends Activity
         presentation.dismiss();
         presentation = null;
         presentationDisplayId = -1;
+        if (capture != null) {
+            root.removeView(capture);
+            capture = null;
+        }
+        if (view != null) {
+            view.setCursorModeListener(null);
+            view.setExternalDisplaySize(0, 0);
+        }
         if (externalNote != null) {
             root.removeView(externalNote);
             externalNote = null;
@@ -417,14 +451,19 @@ public final class SessionActivity extends Activity
     }
 
     /**
-     * A physical keyboard whose focus stayed on the phone still belongs to
-     * the desktop on the monitor. Only forwarded when the Presentation
-     * window does not have focus, so keys are never delivered twice.
+     * The physical keyboard belongs to the desktop on the monitor, but
+     * its events arrive here, on the phone. Forwarded unconditionally:
+     * an event reaching this activity is phone-focused by definition (a
+     * focused Presentation or dialog would have taken it instead), so
+     * there is no double delivery to guard against — and the view's
+     * window-focus flag is not evidence either way, since the ROM
+     * reports the Presentation focused while delivering keys here, which
+     * is how the keyboard was lost. Keys the desktop view refuses
+     * (Back) fall through to the activity as usual.
      */
     @Override
     public boolean dispatchKeyEvent(KeyEvent ev) {
-        if (presentation != null && view != null && !view.hasWindowFocus()
-                && view.dispatchKeyEvent(ev)) {
+        if (presentation != null && view != null && view.dispatchKeyEvent(ev)) {
             return true;
         }
         return super.dispatchKeyEvent(ev);
@@ -462,6 +501,10 @@ public final class SessionActivity extends Activity
     protected void onResume() {
         super.onResume();
         refreshSettings();
+        if (capture != null) {
+            // The capture setting may have changed on the settings screen.
+            capture.syncCapture();
+        }
         if (awaitingSetup != null) {
             // The window was set up in onCreate, from an answer that may have
             // changed while the plugin's setup screen was open.

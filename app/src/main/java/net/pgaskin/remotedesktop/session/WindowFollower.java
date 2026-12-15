@@ -70,16 +70,6 @@ public final class WindowFollower {
         tick(deviceSize(activity), canResize);
     }
 
-    /**
-     * As {@link #tick(Activity, boolean)}, for a desktop view that is not in
-     * the activity's window (a Presentation on an external display): the
-     * caller passes the view's own size, which is the monitor's.
-     */
-    void tickSize(int w, int h, boolean canResize) {
-        tick(w < 200 || h < 200 || w > 16384 || h > 16384
-                ? null : new int[]{w, h}, canResize);
-    }
-
     private void tick(int[] size, boolean canResize) {
         if (!enabled || size == null) {
             return;

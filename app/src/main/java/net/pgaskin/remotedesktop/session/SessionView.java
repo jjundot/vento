@@ -160,6 +160,8 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      */
     private static final String LAG_TAG = "HoverLag";
 
+    private static final String TAG = "SessionView";
+
     private final AndroidScheduler scheduler = new AndroidScheduler();
     private final Config cfg;
     private final Viewport viewport;
@@ -564,13 +566,14 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
             if (!facts.monitors().equals(monitors)) {
                 monitors = facts.monitors();
                 viewport.setFitSizes(fitSizes(monitors));
+                Log.i(TAG, "layout: view " + getWidth() + "x" + getHeight()
+                        + ", desktop " + facts.desktopWidth() + "x"
+                        + facts.desktopHeight() + ", monitors " + monitors
+                        + ", scale " + viewport.getScale()
+                        + ", origin " + viewport.originX() + "," + viewport.originY());
             }
-            // In a Presentation on an external display the activity's window
-            // is the phone's; the desktop belongs at this view's size, which
-            // is the monitor's (3440x1440 point to point).
-            if (getDisplay() != null
-                    && getDisplay().getDisplayId() != android.view.Display.DEFAULT_DISPLAY) {
-                follower.tickSize(getWidth(), getHeight(), facts.canResize());
+            if (externalW > 0) {
+                requestExternalSize(facts);
             } else {
                 follower.tick(activity(), facts.canResize());
             }
@@ -662,6 +665,56 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         follower.setEnabled(follow);
     }
 
+    /**
+     * The external display this view is hosted on (a Presentation on a
+     * monitor, {@code SecondaryDisplay}), or 0x0 in the activity's window.
+     * Its physical size, not this view's: the desktop is asked for exactly
+     * that, as one monitor.
+     */
+    private int externalW, externalH;
+    private long externalRequestedAt;
+
+    public void setExternalDisplaySize(int w, int h) {
+        externalW = w;
+        externalH = h;
+        externalRequestedAt = 0;
+        place();
+        invalidate();
+    }
+
+    /**
+     * Ask for a single-monitor desktop at the monitor's size, until the far
+     * end grants it. Unconditional on the follow-window option: putting the
+     * session on the monitor is the request for its shape, and a desktop
+     * left at a phone preset (or divided over simulated monitors, which is
+     * how a 3440x1440 desktop arrived as two 1720-wide heads, content on
+     * the left and a blank desktop on the right) does not fill it. The
+     * activity sets the live monitor count to 1 first, so this request is
+     * not divided. Retried on the poll rather than once, because display
+     * control only opens some time after connecting; throttled, because a
+     * granted layout is a reactivation. Not gated on
+     * {@link Backend.Facts#canResize}, which is false while the layout has
+     * several monitors — the very state this request exists to leave; the
+     * backend drops the request itself until it can take one.
+     */
+    private void requestExternalSize(Backend.Facts facts) {
+        if (backendState != Backend.State.CONNECTED
+                || (facts.desktopWidth() == externalW
+                        && facts.desktopHeight() == externalH
+                        && facts.monitors().size() <= 1)) {
+            return;
+        }
+        final long now = SystemClock.uptimeMillis();
+        if (now - externalRequestedAt < 2000) {
+            return;
+        }
+        externalRequestedAt = now;
+        Log.i(TAG, "requesting desktop " + externalW + "x" + externalH
+                + " (now " + facts.desktopWidth() + "x" + facts.desktopHeight()
+                + ", monitors " + facts.monitors() + ")");
+        backend.requestDesktopSize(externalW, externalH);
+    }
+
     private Activity activity() {
         return getContext() instanceof Activity a ? a : null;
     }
@@ -676,7 +729,18 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         if (getWidth() == 0 || !desktopKnown) {
             return;
         }
-        if (!placed) {
+        if (externalW > 0) {
+            // On a monitor the whole desktop belongs on screen, fitted: at
+            // the requested size that is scale 1 point to point, and while
+            // the far end is still at another size (or divided over
+            // monitors) it shows all of it rather than a centre crop whose
+            // halves look swapped. Pinch zoom still works afterwards; the
+            // next size change fits again.
+            placed = true;
+            final float w = viewport.desktopWidth(), h = viewport.desktopHeight();
+            viewport.setFocus(w / 2, h / 2);
+            viewport.centreOn(w / 2, h / 2, viewport.minScale());
+        } else if (!placed) {
             placed = true;
             final float w = viewport.desktopWidth(), h = viewport.desktopHeight();
             viewport.setFocus(w / 2, h / 2);
@@ -746,8 +810,10 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
             requestFocus();
             syncPointerCapture();
             softInput.sync();
-        } else {
-            // Held at the far end, as in suspendInput().
+        } else if (externalW == 0) {
+            // Held at the far end, as in suspendInput(). Not in a
+            // Presentation: input arrives from the phone, whose focus is
+            // the one that matters, and the activity's onStop suspends it.
             mouse.cancel();
             keys.releaseAll();
             ctrlAltArmed = false;
@@ -755,7 +821,10 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
     }
 
     private void syncPointerCapture() {
-        if (cfg.mouseCapture && !cursorLocal && hasWindowFocus() && isFocused()) {
+        // In a Presentation the phone-side input surface owns capture; this
+        // window claiming it would take the mouse away from that surface.
+        if (externalW == 0 && cfg.mouseCapture && !cursorLocal
+                && hasWindowFocus() && isFocused()) {
             requestPointerCapture();
         } else if (hasPointerCapture()) {
             releasePointerCapture();
@@ -771,6 +840,22 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
 
     /** Set by the Ctrl+Alt gesture: the cursor belongs to the local desktop. */
     private boolean cursorLocal;
+
+    /** Whether the cursor is local; read by the phone-side input surface. */
+    public boolean cursorLocal() {
+        return cursorLocal;
+    }
+
+    /**
+     * Told when the Ctrl+Alt switch flips, so a phone-side input surface
+     * (the desktop in a Presentation, input captured on the phone) can
+     * take or release pointer capture to match.
+     */
+    private Runnable cursorModeListener;
+
+    public void setCursorModeListener(Runnable listener) {
+        cursorModeListener = listener;
+    }
 
     /** Both Ctrl and Alt are down and nothing else has been pressed since. */
     private boolean ctrlAltArmed;
@@ -869,6 +954,9 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
             mouse.cancel();
         }
         syncPointerCapture();
+        if (cursorModeListener != null) {
+            cursorModeListener.run();
+        }
         Toast.makeText(getContext(),
                 cursorLocal ? "Cursor: local" : "Cursor: remote",
                 Toast.LENGTH_SHORT).show();
