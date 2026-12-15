@@ -559,7 +559,7 @@ public final class SessionActivity extends Activity
     /** Whether the keyguard is up (locked or showing). */
     private boolean locked() {
         final KeyguardManager km = getSystemService(KeyguardManager.class);
-        return km != null && (km.isKeyguardLocked() || km.isKeyguardShowing());
+        return km != null && km.isKeyguardLocked();
     }
 
     @Override
