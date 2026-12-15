@@ -784,9 +784,13 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         return mouse.onCapturedPointerEvent(ev) || super.onCapturedPointerEvent(ev);
     }
 
+    /** Pointer capture held, here or on the phone-side input surface. */
+    private boolean pointerCaptured;
+
     @Override
     public void onPointerCaptureChange(boolean hasCapture) {
         super.onPointerCaptureChange(hasCapture);
+        pointerCaptured = hasCapture;
         if (!hasCapture) {
             // The pointer may have returned to the system with a button down,
             // which the far end would keep holding.
@@ -883,8 +887,21 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      * A mouse's side buttons can arrive as Back/Forward key events instead
      * of motion button state. Back is reserved (it leaves this screen), so a
      * mouse Back would raise the disconnect prompt; route both to the far
-     * end as the X1/X2 buttons they are. Only mouse-sourced events are
-     * taken — a keyboard's Back keeps its meaning.
+     * end as the X1/X2 buttons they are.
+     *
+     * <p>Which events are a mouse's is the hard part: the source is not
+     * reliable evidence. A Bluetooth mouse with a keyboard profile (and at
+     * least one vivo ROM) delivers its side buttons with a keyboard source,
+     * which the original mouse-source-only test dropped on the floor — the
+     * buttons did nothing at all in secondary-display mode. So, in order:
+     * a mouse source is a mouse; a device that reports mouse sources is a
+     * mouse whatever this event claims; Forward is taken from anyone,
+     * since no keyboard sends it; and Back from an unknown or virtual
+     * device while pointer capture is held is a side button, capture being
+     * the state that says the mouse belongs to the far end. Back from a
+     * device that is plainly a keyboard keeps its meaning, capture or not.
+     * Every candidate is logged with its shape, so one device test says
+     * how a given ROM delivers these.
      */
     private boolean mouseSideButton(KeyEvent ev) {
         final int button;
@@ -895,7 +912,36 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
                 return false;
             }
         }
-        if ((ev.getSource() & InputDevice.SOURCE_MOUSE) == 0) {
+        final InputDevice device = ev.getDevice();
+        final int deviceSources = device != null ? device.getSources() : 0;
+        // Equality against the whole constant, not a bit test: the class
+        // bits are shared (a touchscreen source carries the pointer class
+        // bit too) and would pass a plain mask.
+        final boolean mouseSource = (ev.getSource() & InputDevice.SOURCE_MOUSE)
+                        == InputDevice.SOURCE_MOUSE
+                || (ev.getSource() & InputDevice.SOURCE_MOUSE_RELATIVE)
+                        == InputDevice.SOURCE_MOUSE_RELATIVE;
+        final boolean mouseDevice = (deviceSources & InputDevice.SOURCE_MOUSE)
+                        == InputDevice.SOURCE_MOUSE
+                || (deviceSources & InputDevice.SOURCE_MOUSE_RELATIVE)
+                        == InputDevice.SOURCE_MOUSE_RELATIVE;
+        final boolean keyboardDevice = !mouseDevice
+                && (deviceSources & InputDevice.SOURCE_KEYBOARD)
+                        == InputDevice.SOURCE_KEYBOARD;
+        final boolean side = mouseSource || mouseDevice
+                || ev.getKeyCode() == KeyEvent.KEYCODE_FORWARD
+                || (!keyboardDevice && pointerCaptured && !cursorLocal);
+        Log.i(TAG, "side-button candidate: keycode=" + ev.getKeyCode()
+                + " action=" + ev.getAction()
+                + " repeat=" + ev.getRepeatCount()
+                + " source=0x" + Integer.toHexString(ev.getSource())
+                + " deviceId=" + ev.getDeviceId()
+                + " device=" + (device != null ? device.getName() : "null")
+                + " deviceSources=0x" + Integer.toHexString(deviceSources)
+                + " captured=" + pointerCaptured
+                + " local=" + cursorLocal
+                + " -> " + (side ? "X1/X2" : "not a mouse button"));
+        if (!side) {
             return false;
         }
         if (cursorLocal) {
@@ -952,6 +998,13 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         cursorLocal = !cursorLocal;
         if (cursorLocal) {
             mouse.cancel();
+            // The keyboard stays live in local mode (it is how Ctrl+Alt
+            // switches back), but anything held at the switch is let go:
+            // its release may land on a local window instead, and a stuck
+            // modifier at the far end looks like a broken keyboard. The
+            // still-held half of the Ctrl+Alt chord is released here too;
+            // its physical up is then refused as unheld, as designed.
+            keys.releaseAll();
         }
         syncPointerCapture();
         if (cursorModeListener != null) {
