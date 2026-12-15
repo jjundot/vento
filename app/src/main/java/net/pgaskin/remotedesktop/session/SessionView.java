@@ -160,6 +160,8 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      */
     private static final String LAG_TAG = "HoverLag";
 
+    private static final String TAG = "SessionView";
+
     private final AndroidScheduler scheduler = new AndroidScheduler();
     private final Config cfg;
     private final Viewport viewport;
@@ -564,8 +566,17 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
             if (!facts.monitors().equals(monitors)) {
                 monitors = facts.monitors();
                 viewport.setFitSizes(fitSizes(monitors));
+                Log.i(TAG, "layout: view " + getWidth() + "x" + getHeight()
+                        + ", desktop " + facts.desktopWidth() + "x"
+                        + facts.desktopHeight() + ", monitors " + monitors
+                        + ", scale " + viewport.getScale()
+                        + ", origin " + viewport.originX() + "," + viewport.originY());
             }
-            follower.tick(activity(), facts.canResize());
+            if (externalW > 0) {
+                requestExternalSize(facts);
+            } else {
+                follower.tick(activity(), facts.canResize());
+            }
             scheduler.postDelayed(this, SESSION_POLL_MS);
         }
     };
@@ -654,6 +665,74 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         follower.setEnabled(follow);
     }
 
+    /**
+     * The external display this view is hosted on (a Presentation on a
+     * monitor, {@code SecondaryDisplay}), or 0x0 in the activity's window.
+     * Its physical size, not this view's: the desktop is asked for exactly
+     * that, as one monitor.
+     */
+    private int externalW, externalH;
+    private long externalRequestedAt;
+
+    public void setExternalDisplaySize(int w, int h) {
+        final boolean wasExternal = externalW > 0;
+        externalW = w;
+        externalH = h;
+        externalRequestedAt = 0;
+        // No phone IME while the desktop is on a monitor (see
+        // SoftInput.setImeAllowed): this view stops being a text editor,
+        // the keyboard toggle goes away, and any keyboard already up is
+        // hidden. Back in the phone window the IME is allowed again, but
+        // not shown until asked for. restartInput makes the IME re-read
+        // onCheckIsTextEditor either way, dropping a connection opened
+        // before the move.
+        softInput.setImeAllowed(w <= 0);
+        if ((w > 0) != wasExternal) {
+            final InputMethodManager imm = getContext()
+                    .getSystemService(InputMethodManager.class);
+            if (imm != null) {
+                imm.restartInput(this);
+            }
+            syncToolbarState();
+            applyInsets();
+        }
+        place();
+        invalidate();
+    }
+
+    /**
+     * Ask for a single-monitor desktop at the monitor's size, until the far
+     * end grants it. Unconditional on the follow-window option: putting the
+     * session on the monitor is the request for its shape, and a desktop
+     * left at a phone preset (or divided over simulated monitors, which is
+     * how a 3440x1440 desktop arrived as two 1720-wide heads, content on
+     * the left and a blank desktop on the right) does not fill it. The
+     * activity sets the live monitor count to 1 first, so this request is
+     * not divided. Retried on the poll rather than once, because display
+     * control only opens some time after connecting; throttled, because a
+     * granted layout is a reactivation. Not gated on
+     * {@link Backend.Facts#canResize}, which is false while the layout has
+     * several monitors — the very state this request exists to leave; the
+     * backend drops the request itself until it can take one.
+     */
+    private void requestExternalSize(Backend.Facts facts) {
+        if (backendState != Backend.State.CONNECTED
+                || (facts.desktopWidth() == externalW
+                        && facts.desktopHeight() == externalH
+                        && facts.monitors().size() <= 1)) {
+            return;
+        }
+        final long now = SystemClock.uptimeMillis();
+        if (now - externalRequestedAt < 2000) {
+            return;
+        }
+        externalRequestedAt = now;
+        Log.i(TAG, "requesting desktop " + externalW + "x" + externalH
+                + " (now " + facts.desktopWidth() + "x" + facts.desktopHeight()
+                + ", monitors " + facts.monitors() + ")");
+        backend.requestDesktopSize(externalW, externalH);
+    }
+
     private Activity activity() {
         return getContext() instanceof Activity a ? a : null;
     }
@@ -668,7 +747,18 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         if (getWidth() == 0 || !desktopKnown) {
             return;
         }
-        if (!placed) {
+        if (externalW > 0) {
+            // On a monitor the whole desktop belongs on screen, fitted: at
+            // the requested size that is scale 1 point to point, and while
+            // the far end is still at another size (or divided over
+            // monitors) it shows all of it rather than a centre crop whose
+            // halves look swapped. Pinch zoom still works afterwards; the
+            // next size change fits again.
+            placed = true;
+            final float w = viewport.desktopWidth(), h = viewport.desktopHeight();
+            viewport.setFocus(w / 2, h / 2);
+            viewport.centreOn(w / 2, h / 2, viewport.minScale());
+        } else if (!placed) {
             placed = true;
             final float w = viewport.desktopWidth(), h = viewport.desktopHeight();
             viewport.setFocus(w / 2, h / 2);
@@ -712,9 +802,13 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         return mouse.onCapturedPointerEvent(ev) || super.onCapturedPointerEvent(ev);
     }
 
+    /** Pointer capture held, here or on the phone-side input surface. */
+    private boolean pointerCaptured;
+
     @Override
     public void onPointerCaptureChange(boolean hasCapture) {
         super.onPointerCaptureChange(hasCapture);
+        pointerCaptured = hasCapture;
         if (!hasCapture) {
             // The pointer may have returned to the system with a button down,
             // which the far end would keep holding.
@@ -738,8 +832,10 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
             requestFocus();
             syncPointerCapture();
             softInput.sync();
-        } else {
-            // Held at the far end, as in suspendInput().
+        } else if (externalW == 0) {
+            // Held at the far end, as in suspendInput(). Not in a
+            // Presentation: input arrives from the phone, whose focus is
+            // the one that matters, and the activity's onStop suspends it.
             mouse.cancel();
             keys.releaseAll();
             ctrlAltArmed = false;
@@ -747,7 +843,10 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
     }
 
     private void syncPointerCapture() {
-        if (cfg.mouseCapture && !cursorLocal && hasWindowFocus() && isFocused()) {
+        // In a Presentation the phone-side input surface owns capture; this
+        // window claiming it would take the mouse away from that surface.
+        if (externalW == 0 && cfg.mouseCapture && !cursorLocal
+                && hasWindowFocus() && isFocused()) {
             requestPointerCapture();
         } else if (hasPointerCapture()) {
             releasePointerCapture();
@@ -763,6 +862,22 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
 
     /** Set by the Ctrl+Alt gesture: the cursor belongs to the local desktop. */
     private boolean cursorLocal;
+
+    /** Whether the cursor is local; read by the phone-side input surface. */
+    public boolean cursorLocal() {
+        return cursorLocal;
+    }
+
+    /**
+     * Told when the Ctrl+Alt switch flips, so a phone-side input surface
+     * (the desktop in a Presentation, input captured on the phone) can
+     * take or release pointer capture to match.
+     */
+    private Runnable cursorModeListener;
+
+    public void setCursorModeListener(Runnable listener) {
+        cursorModeListener = listener;
+    }
 
     /** Both Ctrl and Alt are down and nothing else has been pressed since. */
     private boolean ctrlAltArmed;
@@ -790,8 +905,21 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      * A mouse's side buttons can arrive as Back/Forward key events instead
      * of motion button state. Back is reserved (it leaves this screen), so a
      * mouse Back would raise the disconnect prompt; route both to the far
-     * end as the X1/X2 buttons they are. Only mouse-sourced events are
-     * taken — a keyboard's Back keeps its meaning.
+     * end as the X1/X2 buttons they are.
+     *
+     * <p>Which events are a mouse's is the hard part: the source is not
+     * reliable evidence. A Bluetooth mouse with a keyboard profile (and at
+     * least one vivo ROM) delivers its side buttons with a keyboard source,
+     * which the original mouse-source-only test dropped on the floor — the
+     * buttons did nothing at all in secondary-display mode. So, in order:
+     * a mouse source is a mouse; a device that reports mouse sources is a
+     * mouse whatever this event claims; Forward is taken from anyone,
+     * since no keyboard sends it; and Back from an unknown or virtual
+     * device while pointer capture is held is a side button, capture being
+     * the state that says the mouse belongs to the far end. Back from a
+     * device that is plainly a keyboard keeps its meaning, capture or not.
+     * Every candidate is logged with its shape, so one device test says
+     * how a given ROM delivers these.
      */
     private boolean mouseSideButton(KeyEvent ev) {
         final int button;
@@ -802,7 +930,36 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
                 return false;
             }
         }
-        if ((ev.getSource() & InputDevice.SOURCE_MOUSE) == 0) {
+        final InputDevice device = ev.getDevice();
+        final int deviceSources = device != null ? device.getSources() : 0;
+        // Equality against the whole constant, not a bit test: the class
+        // bits are shared (a touchscreen source carries the pointer class
+        // bit too) and would pass a plain mask.
+        final boolean mouseSource = (ev.getSource() & InputDevice.SOURCE_MOUSE)
+                        == InputDevice.SOURCE_MOUSE
+                || (ev.getSource() & InputDevice.SOURCE_MOUSE_RELATIVE)
+                        == InputDevice.SOURCE_MOUSE_RELATIVE;
+        final boolean mouseDevice = (deviceSources & InputDevice.SOURCE_MOUSE)
+                        == InputDevice.SOURCE_MOUSE
+                || (deviceSources & InputDevice.SOURCE_MOUSE_RELATIVE)
+                        == InputDevice.SOURCE_MOUSE_RELATIVE;
+        final boolean keyboardDevice = !mouseDevice
+                && (deviceSources & InputDevice.SOURCE_KEYBOARD)
+                        == InputDevice.SOURCE_KEYBOARD;
+        final boolean side = mouseSource || mouseDevice
+                || ev.getKeyCode() == KeyEvent.KEYCODE_FORWARD
+                || (!keyboardDevice && pointerCaptured && !cursorLocal);
+        Log.i(TAG, "side-button candidate: keycode=" + ev.getKeyCode()
+                + " action=" + ev.getAction()
+                + " repeat=" + ev.getRepeatCount()
+                + " source=0x" + Integer.toHexString(ev.getSource())
+                + " deviceId=" + ev.getDeviceId()
+                + " device=" + (device != null ? device.getName() : "null")
+                + " deviceSources=0x" + Integer.toHexString(deviceSources)
+                + " captured=" + pointerCaptured
+                + " local=" + cursorLocal
+                + " -> " + (side ? "X1/X2" : "not a mouse button"));
+        if (!side) {
             return false;
         }
         if (cursorLocal) {
@@ -859,8 +1016,18 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         cursorLocal = !cursorLocal;
         if (cursorLocal) {
             mouse.cancel();
+            // The keyboard stays live in local mode (it is how Ctrl+Alt
+            // switches back), but anything held at the switch is let go:
+            // its release may land on a local window instead, and a stuck
+            // modifier at the far end looks like a broken keyboard. The
+            // still-held half of the Ctrl+Alt chord is released here too;
+            // its physical up is then refused as unheld, as designed.
+            keys.releaseAll();
         }
         syncPointerCapture();
+        if (cursorModeListener != null) {
+            cursorModeListener.run();
+        }
         Toast.makeText(getContext(),
                 cursorLocal ? "Cursor: local" : "Cursor: remote",
                 Toast.LENGTH_SHORT).show();
@@ -958,7 +1125,10 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
 
     @Override
     public boolean onCheckIsTextEditor() {
-        return true;
+        // Not on an external display: no phone IME there (see
+        // setExternalDisplaySize). Physical keyboard events are key
+        // events, not an input connection, and are unaffected.
+        return externalW <= 0;
     }
 
     /**
@@ -974,6 +1144,9 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      */
     @Override
     public InputConnection onCreateInputConnection(EditorInfo out) {
+        if (externalW > 0) {
+            return null;
+        }
         final boolean privateIme = AppSettings.privateIme(getContext());
         out.inputType = privateIme
                 ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -1088,7 +1261,7 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      */
     @Override
     public void modifierPressed(ExtensionKeyboard.Key key) {
-        if (!AppSettings.modifierResetsIme(getContext())) {
+        if (externalW > 0 || !AppSettings.modifierResetsIme(getContext())) {
             return;
         }
         final InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
@@ -1219,7 +1392,11 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
                 softInput.toggleOverlay();
             }
             case TapRegions.KEYBOARD -> {
-                if (backend.viewOnly()) {
+                // No keyboard on an external display either: a touch on
+                // the phone capture surface maps into this region at the
+                // bottom of the desktop, which is how the phone IME kept
+                // appearing there uninvited.
+                if (backend.viewOnly() || externalW > 0) {
                     return false;
                 }
                 softInput.toggleKeyboard();
@@ -1288,9 +1465,15 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      * info bar shows an armed modifier.
      */
     private void syncToolbarState() {
+        // On an external display the keyboard button goes too (no phone
+        // IME there); disconnect, information and the mouse overlay stay.
         toolbar.setItems(backend.viewOnly()
                 ? List.of(Toolbar.standard().get(0), Toolbar.standard().get(1))
-                : Toolbar.standard());
+                : externalW > 0
+                        ? List.of(Toolbar.standard().get(0),
+                                Toolbar.standard().get(1),
+                                Toolbar.standard().get(3))
+                        : Toolbar.standard());
         toolbar.setActive(TapRegions.MOUSE, overlay.visible());
         toolbar.setActive(TapRegions.KEYBOARD, keyboard.visible());
     }
@@ -1373,8 +1556,12 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
             // pointer.
             return;
         }
+        // On an external display the server shape renders 1:1 (32 px, the
+        // native Windows cursor); cfg.density is the phone's, and scaling by
+        // it made the cursor ~3x too large on the monitor.
         chrome.drawCursor(c, cursorShape, cursorHotX, cursorHotY,
-                cursor.screenX(), cursor.screenY(), bitmapPaint);
+                cursor.screenX(), cursor.screenY(), bitmapPaint,
+                externalW > 0 ? 1.0f : cfg.density);
     }
 
     /** Release the mirror's bitmaps. The backend outlives the view. */

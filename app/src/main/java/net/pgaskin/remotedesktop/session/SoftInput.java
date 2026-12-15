@@ -47,6 +47,7 @@ final class SoftInput {
     private int imeHeight;                    // the system IME's, from the window insets
     private boolean imeUp;                    // tracked separately from the height
     private boolean imeRequested;             // requested and not shown yet
+    private boolean imeAllowed = true;        // false on an external display
 
     SoftInput(View view, ExtensionKeyboard keyboard, MouseOverlay overlay, Listener listener) {
         this.view = view;
@@ -64,8 +65,45 @@ final class SoftInput {
         return imeHeight;
     }
 
+    /**
+     * Whether the system IME may be used at all. On an external display it
+     * may not: the desktop is on the monitor, input is the physical mouse
+     * and keyboard forwarded from the phone, and an IME raised there
+     * (a touch on the phone capture surface lands in the keyboard tap
+     * region at the bottom of the desktop view) covers the bottom of the
+     * phone screen with no way to dismiss it short of ending the session.
+     * Turning it off hides the extension row with it — the row and the IME
+     * are one keyboard — and drops any IME height already recorded, since
+     * the insets that would clear it go to the phone window, not this one.
+     */
+    void setImeAllowed(boolean allowed) {
+        if (allowed == imeAllowed) {
+            if (!allowed) {
+                sync();
+            }
+            return;
+        }
+        imeAllowed = allowed;
+        if (!allowed) {
+            imeRequested = false;
+            imeHeight = 0;
+            imeUp = false;
+            keyboard.setBottomOffset(0);
+            overlayHiddenByKeyboard = false;
+            if (keyboard.visible()) {
+                keyboard.setVisible(false); // keyboardChanged -> sync hides
+            } else {
+                sync();
+            }
+        }
+    }
+
     /** Showing one overlay hides the other, and a displaced one comes back. */
     void setKeyboardVisible(boolean show) {
+        if (show && !imeAllowed) {
+            sync();
+            return;
+        }
         if (show == keyboard.visible()) {
             return;
         }
@@ -132,7 +170,10 @@ final class SoftInput {
      */
     void sync() {
         final InputMethodManager imm = view.getContext().getSystemService(InputMethodManager.class);
-        if (keyboard.visible()) {
+        if (imm == null) {
+            return;
+        }
+        if (imeAllowed && keyboard.visible()) {
             view.requestFocus();
             // Requested and not yet shown: until the insets say it is up, an
             // inset saying it is down is stale.
@@ -157,6 +198,16 @@ final class SoftInput {
      * once for this and its own changes together
      */
     boolean imeInsets(WindowInsets insets) {
+        if (!imeAllowed) {
+            // An IME inset here is not this window's to reserve space for.
+            if (imeHeight == 0 && !imeUp) {
+                return false;
+            }
+            imeHeight = 0;
+            imeUp = false;
+            keyboard.setBottomOffset(0);
+            return true;
+        }
         final int ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
         // Whether it is up, checked separately from how much of this window it
         // covers. In multi-window the two differ: the window is resized around

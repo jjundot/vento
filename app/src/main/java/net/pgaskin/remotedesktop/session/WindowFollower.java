@@ -67,11 +67,11 @@ public final class WindowFollower {
      *                  avoid querying the backend a second time
      */
     void tick(Activity activity, boolean canResize) {
-        if (!enabled) {
-            return;
-        }
-        final int[] size = deviceSize(activity);
-        if (size == null) {
+        tick(deviceSize(activity), canResize);
+    }
+
+    private void tick(int[] size, boolean canResize) {
+        if (!enabled || size == null) {
             return;
         }
         final boolean settled = size[0] == settledW && size[1] == settledH;

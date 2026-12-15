@@ -199,6 +199,21 @@ public class PhysicalMouseTest {
                 h.physicalMouseEvents());
     }
 
+    /**
+     * Cancel clears both button sources: a side button delivered as a key
+     * after a cancel must not resurrect whatever the motion path last
+     * reported as held.
+     */
+    @Test
+    public void cancelForgetsMotionButtonsToo() {
+        final Harness h = mouse();
+        h.physicalMouse.buttonState(PRIMARY);
+        h.physicalMouse.cancel();
+        h.reset();
+        h.physicalMouse.keyButton(BACK, true);
+        assertEquals(List.of("phys down BACK"), h.physicalMouseEvents());
+    }
+
     @Test
     public void cancelForgetsAPartialNotch() {
         final Harness h = mouse();

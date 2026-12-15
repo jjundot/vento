@@ -293,6 +293,8 @@ public final class Config {
     public boolean mouseCapture = true;
     public float mouseSpeed = 2.5f;     // 1.0 is the pointer profile the phone already applied
     public float mouseWheelStep = 0.5f; // detents per click (gearing; lower is faster); not wheelStepPx, which is finger travel
+    /** Remote cursor size multiplier: 0.75 small, 1 normal (32 px), 1.5 large. */
+    public float cursorScale = 1.0f;
 
     private Config(float density) {
         this.density = density;
@@ -429,6 +431,7 @@ public final class Config {
         mouseCapture = o.mouseCapture;
         mouseSpeed = o.mouseSpeed;
         mouseWheelStep = o.mouseWheelStep;
+        cursorScale = o.cursorScale;
     }
 
     /** Bug-for-bug reproduction of RealVNC Viewer 4.9.1. */

@@ -395,6 +395,9 @@ public final class SettingsActivity extends AppCompatToolbarActivity {
                     R.string.settings_keep_awake, R.string.settings_keep_awake_summary, true));
             screen.addPreference(switchPref(AppSettings.KEY_IMMERSIVE,
                     R.string.settings_immersive, R.string.settings_immersive_summary, true));
+            screen.addPreference(switchPref(AppSettings.KEY_SECONDARY_DISPLAY,
+                    R.string.settings_secondary_display,
+                    R.string.settings_secondary_display_summary, true));
             screen.addPreference(switchPref(AppSettings.KEY_PRIVATE_IME,
                     R.string.settings_private_ime, R.string.settings_private_ime_summary, false));
             screen.addPreference(switchPref(AppSettings.KEY_MODIFIER_RESETS_IME,

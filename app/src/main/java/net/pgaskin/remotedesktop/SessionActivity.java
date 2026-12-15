@@ -5,6 +5,11 @@ package net.pgaskin.remotedesktop;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.KeyguardManager;
+import android.app.PictureInPictureParams;
+import android.app.Presentation;
+import android.content.res.Configuration;
+import android.util.Rational;
 import androidx.appcompat.app.AlertDialog;
 
 import com.google.android.material.button.MaterialButton;
@@ -13,11 +18,18 @@ import com.google.android.material.color.MaterialColors;
 import com.google.android.material.radiobutton.MaterialRadioButton;
 import android.content.Context;
 import android.content.Intent;
+import android.hardware.display.DisplayManager;
+import android.view.Display;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
+import android.view.inputmethod.InputMethodManager;
 import android.view.ContextThemeWrapper;
+import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
@@ -58,6 +70,13 @@ public final class SessionActivity extends Activity
 
     public static final String EXTRA_CONNECTION = "connection"; // else a bare address
 
+    /**
+     * The external display this session was asked to open on
+     * ({@link SecondaryDisplay}), or absent. Only for checking where the
+     * window actually landed: a mirror-mode ROM may ignore the request.
+     */
+    public static final String EXTRA_TARGET_DISPLAY = "targetDisplay";
+
     private static final String TAG = "SessionActivity";
 
     /**
@@ -92,6 +111,24 @@ public final class SessionActivity extends Activity
      */
     private Session session;
     private SessionView view;
+
+    /**
+     * The desktop on an external display, when this activity is on the
+     * phone and a monitor is attached ({@link SecondaryDisplay}): the view
+     * lives in a Presentation window there, and this screen is the control
+     * surface (status, prompts, disconnect). Null when the view is in this
+     * window, which is the case on DeX and with no monitor.
+     */
+    private Presentation presentation;
+    private int presentationDisplayId = -1;
+    /** The phone window's soft-input mode before secondary display set it. */
+    private int phoneSoftInputMode = -1;
+    /** Bounded retries while a replugged display's mode settles. */
+    private int hostRetries;
+    private FrameLayout root;
+    private TextView externalNote;
+    /** The phone-side input surface while the desktop is on the monitor. */
+    private InputCaptureView capture;
     private Connection connection; // non-null for a saved connection, which gets a preview
 
     /** Every open dialog on this screen, and the connection's prompt dialogs. */
@@ -206,11 +243,14 @@ public final class SessionActivity extends Activity
         view.setEmptyColor(MaterialColors.getColor(view,
                 com.google.android.material.R.attr.colorSurface, 0xff000000));
         setContentView(R.layout.activity_session);
-        // Below everything in the layout. Added in code because the view takes
-        // its host and backend as constructor arguments.
-        final FrameLayout root = findViewById(android.R.id.content);
-        root.addView(view, 0, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        root = findViewById(android.R.id.content);
+        if (!hostOnExternalDisplay() && view.getParent() == null) {
+            // Below everything in the layout. Added in code because the view
+            // takes its host and backend as constructor arguments.
+            root.addView(view, 0, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+        }
         bindStatusPanel();
         prompts = new PromptDialogs(this, dialogs, this, connection != null);
         session.attach(view, prompts);
@@ -280,10 +320,441 @@ public final class SessionActivity extends Activity
         }
     }
 
+    /**
+     * Put the desktop view in a Presentation on the external display this
+     * session was asked for, if there is one and this activity is not
+     * already on it (DeX). Returns whether the view was hosted there;
+     * false leaves it for this window, as before.
+     *
+     * <p>Input does not go to the Presentation window: verified on a vivo
+     * X Fold5, the Bluetooth mouse and keyboard stay on the phone display
+     * and never reach it. So this screen is the input surface instead
+     * ({@link InputCaptureView} for the mouse and touch,
+     * {@link #dispatchKeyEvent} for the keyboard), forwarding to the
+     * desktop view. Dialogs (disconnect, prompts, panel) belong to this
+     * activity and show on the phone, which is where the user is looking
+     * when they reach for them.
+     */
+    private boolean hostOnExternalDisplay() {
+        final int target = getIntent().getIntExtra(EXTRA_TARGET_DISPLAY, -1);
+        if (target >= 0 && hostOnExternalDisplay(target)) {
+            return true;
+        }
+        // No target in the intent (no monitor when the session was
+        // opened), or it went away before we got here: any presentation
+        // display attached now will do, the same scan a replug uses.
+        return maybeHostOnExternalDisplay();
+    }
+
+    /**
+     * Host the desktop on the best external display attached now, if it
+     * is not hosted already. The replug path: unplugging migrates the
+     * view back to the phone ({@link #unhostFromExternalDisplay}), and
+     * plugging a monitor in again — the same one or another, under
+     * whatever display id the system gives it this time — must put the
+     * desktop back on it full-screen without reconnecting. Also covers
+     * a monitor plugged in after a session started on the phone, and
+     * one plugged in while this screen was away (checked on return).
+     *
+     * <p>Guards, in order: already hosted (never stack a second
+     * Presentation), no live session view yet, finishing, the setting
+     * off, and this activity itself on an external display (DeX, where
+     * the window is already on the monitor and a Presentation would
+     * double-host it).
+     */
+    private boolean maybeHostOnExternalDisplay() {
+        if (presentation != null || view == null || session == null
+                || root == null || isFinishing() || isDestroyed()
+                || !AppSettings.secondaryDisplay(this)
+                || SecondaryDisplay.currentId(this) != Display.DEFAULT_DISPLAY) {
+            return presentation != null;
+        }
+        final Display display = SecondaryDisplay.external(this);
+        if (display == null) {
+            return false;
+        }
+        if (display.getMode().getPhysicalWidth() <= 0
+                || display.getMode().getPhysicalHeight() <= 0) {
+            // Attached but its mode is not ready yet; onDisplayChanged
+            // fires when it settles, and the debounce retries meanwhile
+            // (bounded, so a display that never settles does not spin).
+            if (++hostRetries <= 10) {
+                displayHandler.removeCallbacks(maybeHost);
+                displayHandler.postDelayed(maybeHost, 600);
+            }
+            return false;
+        }
+        hostRetries = 0;
+        return hostOnExternalDisplay(display.getDisplayId());
+    }
+
+    private boolean hostOnExternalDisplay(int target) {
+        if (presentation != null || view == null || session == null
+                || root == null || !AppSettings.secondaryDisplay(this)
+                || SecondaryDisplay.currentId(this) == target
+                || SecondaryDisplay.currentId(this) != Display.DEFAULT_DISPLAY) {
+            return presentation != null;
+        }
+        final DisplayManager dm = getSystemService(DisplayManager.class);
+        final Display display = dm != null ? dm.getDisplay(target) : null;
+        if (display == null || display.getState() == Display.STATE_OFF
+                || display.getMode().getPhysicalWidth() <= 0
+                || display.getMode().getPhysicalHeight() <= 0) {
+            Log.i(TAG, "external display " + target + " not ready; displays: "
+                    + SecondaryDisplay.dump(this));
+            return false;
+        }
+        try {
+            if (view.getParent() instanceof android.view.ViewGroup parent) {
+                parent.removeView(view);
+            }
+            final FrameLayout container = new FrameLayout(this);
+            container.setBackgroundColor(0xff000000);
+            container.addView(view, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            presentation = new Presentation(this, display);
+            presentation.setContentView(container);
+            final android.view.Window w = presentation.getWindow();
+            if (w != null) {
+                w.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.MATCH_PARENT);
+                w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                // No soft keyboard in either window while the desktop is
+                // on the monitor: input is the physical keyboard and
+                // mouse forwarded from the phone. The view also stops
+                // being a text editor (SessionView), so nothing here can
+                // raise the phone IME over the capture surface.
+                w.setSoftInputMode(WindowManager.LayoutParams
+                        .SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                        | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+            }
+            presentation.show();
+            if (phoneSoftInputMode < 0) {
+                phoneSoftInputMode = getWindow().getAttributes().softInputMode;
+            }
+            getWindow().setSoftInputMode(WindowManager.LayoutParams
+                    .SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+            hidePhoneIme();
+            presentationDisplayId = target;
+            // One monitor at the monitor's size, whatever the connection
+            // asks for elsewhere: a desktop divided over simulated
+            // monitors fills this screen with half a desktop and a blank
+            // head. Session-scoped (never saved), and the view retries
+            // the size request until the far end grants it.
+            session.setLiveOption("Monitors", "1");
+            view.setExternalDisplaySize(display.getMode().getPhysicalWidth(),
+                    display.getMode().getPhysicalHeight());
+            if (capture != null) {
+                root.removeView(capture);
+            }
+            capture = new InputCaptureView(this, view);
+            root.addView(capture, 0, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            view.setCursorModeListener(() -> {
+                if (capture != null) {
+                    capture.syncCapture();
+                }
+            });
+            capture.requestFocus();
+            capture.syncCapture();
+            Log.i(TAG, "desktop in Presentation on display " + target + " ("
+                    + display.getName() + ", "
+                    + display.getMode().getPhysicalWidth() + "x"
+                    + display.getMode().getPhysicalHeight()
+                    + "); activity on display "
+                    + SecondaryDisplay.currentId(this) + "; displays: "
+                    + SecondaryDisplay.dump(this));
+            Toast.makeText(this, getString(
+                    R.string.session_secondary_display_on,
+                    display.getMode().getPhysicalWidth(),
+                    display.getMode().getPhysicalHeight()),
+                    Toast.LENGTH_LONG).show();
+            showExternalNote(display);
+            return true;
+        } catch (RuntimeException e) {
+            // A ROM that refuses the Presentation window must not lose the
+            // session: fall back to this window and say so in the log.
+            Log.w(TAG, "Presentation on display " + target + " failed", e);
+            if (view.getParent() instanceof android.view.ViewGroup parent) {
+                parent.removeView(view);
+            }
+            if (capture != null) {
+                root.removeView(capture);
+                capture = null;
+            }
+            view.setCursorModeListener(null);
+            view.setExternalDisplaySize(0, 0);
+            if (presentation != null) {
+                presentation.dismiss();
+            }
+            presentation = null;
+            presentationDisplayId = -1;
+            restorePhoneSoftInputMode();
+            if (externalNote != null) {
+                root.removeView(externalNote);
+                externalNote = null;
+            }
+            // Back in the phone window, so a failed replug still shows
+            // the desktop rather than a black capture surface.
+            if (view.getParent() == null) {
+                root.addView(view, 0, new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT));
+            }
+            return false;
+        }
+    }
+
+    /** Hide the phone IME now, whichever window token it is bound to. */
+    private void hidePhoneIme() {
+        final InputMethodManager imm = getSystemService(InputMethodManager.class);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(), 0);
+            if (capture != null && capture.getWindowToken() != null) {
+                imm.hideSoftInputFromWindow(capture.getWindowToken(), 0);
+            }
+        }
+        final WindowInsetsController insets = getWindow().getInsetsController();
+        if (insets != null) {
+            insets.hide(WindowInsets.Type.ime());
+        }
+    }
+
+    private void restorePhoneSoftInputMode() {
+        if (phoneSoftInputMode >= 0) {
+            getWindow().setSoftInputMode(phoneSoftInputMode);
+            phoneSoftInputMode = -1;
+        }
+    }
+
+    /** The phone-side note while the desktop is on the monitor. */
+    private void showExternalNote(Display display) {
+        if (externalNote != null) {
+            root.removeView(externalNote);
+        }
+        externalNote = new TextView(this);
+        externalNote.setText(getString(R.string.session_secondary_display_note,
+                display.getMode().getPhysicalWidth(),
+                display.getMode().getPhysicalHeight()));
+        externalNote.setGravity(Gravity.CENTER);
+        final int pad = (int) (24 * getResources().getDisplayMetrics().density);
+        externalNote.setPadding(pad, pad, pad, pad);
+        root.addView(externalNote, 0, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+    }
+
+    /** Take the desktop back into this window (monitor unplugged). */
+    private void unhostFromExternalDisplay() {
+        if (presentation == null) {
+            return;
+        }
+        if (view != null && view.getParent() instanceof android.view.ViewGroup parent) {
+            parent.removeView(view);
+        }
+        presentation.dismiss();
+        presentation = null;
+        presentationDisplayId = -1;
+        if (capture != null) {
+            root.removeView(capture);
+            capture = null;
+        }
+        if (view != null) {
+            view.setCursorModeListener(null);
+            view.setExternalDisplaySize(0, 0);
+        }
+        if (externalNote != null) {
+            root.removeView(externalNote);
+            externalNote = null;
+        }
+        restorePhoneSoftInputMode();
+        if (view != null && root != null && view.getParent() == null) {
+            root.addView(view, 0, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            view.requestFocus();
+        }
+    }
+
+    /**
+     * The physical keyboard belongs to the desktop on the monitor, but
+     * its events arrive here, on the phone. Forwarded unconditionally:
+     * an event reaching this activity is phone-focused by definition (a
+     * focused Presentation or dialog would have taken it instead), so
+     * there is no double delivery to guard against — and the view's
+     * window-focus flag is not evidence either way, since the ROM
+     * reports the Presentation focused while delivering keys here, which
+     * is how the keyboard was lost. Keys the desktop view refuses
+     * (Back) fall through to the activity as usual.
+     */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent ev) {
+        if (presentation != null && view != null && view.dispatchKeyEvent(ev)) {
+            return true;
+        }
+        return super.dispatchKeyEvent(ev);
+    }
+
+    /**
+     * Replug debounce: a monitor being plugged in flaps through added /
+     * changed events while its mode settles, and building a Presentation
+     * on the first one can catch a half-ready display (or stack one per
+     * flap). Coalesce them and host once, shortly after the last event;
+     * {@link #maybeHostOnExternalDisplay} re-checks state and size, and
+     * a display still not ready reschedules itself from there.
+     */
+    private final Handler displayHandler = new Handler(Looper.getMainLooper());
+    private final Runnable maybeHost = this::maybeHostOnExternalDisplay;
+
+    private void scheduleMaybeHost() {
+        hostRetries = 0;
+        displayHandler.removeCallbacks(maybeHost);
+        displayHandler.postDelayed(maybeHost, 600);
+    }
+
+    /**
+     * External displays coming and going mid-session. Going away: the
+     * desktop view moves back into this window and the connection,
+     * which belongs to {@link Session} and the foreground service, is
+     * untouched. Coming back (replugged, or plugged in for the first
+     * time after the session started on the phone): the desktop moves
+     * onto it full-screen again, no reconnect. This listener stays
+     * registered through PiP and the onStop keep-alive, so a replug
+     * while the user is in another app re-hosts too; input capture is
+     * only taken when this window has focus again (onResume), as
+     * {@link InputCaptureView#syncCapture} already requires.
+     */
+    private final DisplayManager.DisplayListener displayListener =
+            new DisplayManager.DisplayListener() {
+                @Override
+                public void onDisplayAdded(int displayId) {
+                    if (displayId != Display.DEFAULT_DISPLAY
+                            && presentation == null) {
+                        Log.i(TAG, "display " + displayId
+                                + " added; hosting desktop if it is a monitor");
+                        scheduleMaybeHost();
+                    }
+                }
+
+                @Override
+                public void onDisplayRemoved(int displayId) {
+                    if (displayId == presentationDisplayId) {
+                        Log.i(TAG, "display " + displayId
+                                + " removed; desktop back on phone");
+                        unhostFromExternalDisplay();
+                        Toast.makeText(SessionActivity.this,
+                                R.string.session_secondary_display_removed,
+                                Toast.LENGTH_LONG).show();
+                        // Another monitor may still be attached.
+                        scheduleMaybeHost();
+                    }
+                }
+
+                @Override
+                public void onDisplayChanged(int displayId) {
+                    if (presentation == null
+                            && displayId != Display.DEFAULT_DISPLAY) {
+                        // The mode settling after a plug-in, or a display
+                        // waking: the added event may have come too early
+                        // to host on.
+                        scheduleMaybeHost();
+                    } else if (displayId == presentationDisplayId
+                            && view != null) {
+                        // Same monitor, new mode (resolution switch at the
+                        // monitor, or a replug the system kept the id
+                        // for): ask the desktop for the new size.
+                        final DisplayManager dm =
+                                getSystemService(DisplayManager.class);
+                        final Display display = dm != null
+                                ? dm.getDisplay(displayId) : null;
+                        if (display != null
+                                && display.getState() != Display.STATE_OFF
+                                && display.getMode().getPhysicalWidth() > 0
+                                && display.getMode().getPhysicalHeight() > 0) {
+                            view.setExternalDisplaySize(
+                                    display.getMode().getPhysicalWidth(),
+                                    display.getMode().getPhysicalHeight());
+                        }
+                    }
+                }
+            };
+
+    /**
+     * Leaving for another app while the desktop is on the monitor: shrink
+     * to picture-in-picture instead of stopping. A PiP activity is paused,
+     * never stopped, so {@link #onStop} never pauses the backend and the
+     * Presentation keeps compositing — the monitor stays a live view of
+     * the desktop while the phone is used by touch for something else.
+     * The PiP window itself is just the note; the desktop is on the
+     * monitor, and tapping the window returns here and re-captures input.
+     *
+     * <p>Only in secondary-display mode: a session in this window has
+     * nothing to keep alive off screen, and PiP of the desktop itself
+     * would fight the viewport. If the ROM refuses PiP (permission off,
+     * no PiP on this device), {@link #onStop} keeps the output running
+     * as a fallback.
+     */
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (presentation == null || session == null || session.isClosed()
+                || isInPictureInPictureMode()) {
+            return;
+        }
+        try {
+            enterPictureInPictureMode(new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(16, 9))
+                    .build());
+        } catch (RuntimeException e) {
+            Log.w(TAG, "picture-in-picture refused; relying on onStop "
+                    + "keep-alive", e);
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip,
+            Configuration newConfig) {
+        super.onPictureInPictureModeChanged(inPip, newConfig);
+        if (inPip) {
+            // Input belongs to whatever app is now in front: release
+            // everything held at the far end, as onStop would. Pointer
+            // capture ends with the window focus; syncCapture on return
+            // (onResume / window focus) takes it back in remote mode.
+            if (view != null) {
+                view.suspendInput();
+            }
+            if (session != null && AppSettings.releaseKeys(this)) {
+                session.backend().releaseAllKeys();
+            }
+        } else if (capture != null) {
+            capture.requestFocus();
+            capture.syncCapture();
+        }
+        Log.i(TAG, "picture-in-picture " + (inPip ? "entered" : "left")
+                + "; presentation " + (presentation != null));
+    }
+
+    /** Whether the keyguard is up (locked or showing). */
+    private boolean locked() {
+        final KeyguardManager km = getSystemService(KeyguardManager.class);
+        return km != null && km.isKeyguardLocked();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         refreshSettings();
+        if (capture != null) {
+            // The capture setting may have changed on the settings screen.
+            // Also the return path from another app / PiP: take the mouse
+            // and keyboard back (remote mode) without the user touching
+            // anything.
+            capture.requestFocus();
+            capture.syncCapture();
+        }
         if (awaitingSetup != null) {
             // The window was set up in onCreate, from an answer that may have
             // changed while the plugin's setup screen was open.
@@ -508,7 +979,11 @@ public final class SessionActivity extends Activity
         }
         final WindowInsetsController bars = getWindow().getInsetsController();
         if (bars != null) {
-            if (AppSettings.immersive(this)) {
+            // On an external display the bars are always hidden, whatever
+            // the setting: a monitor has no status bar of its own to keep,
+            // and every pixel of it is desktop (3440x1440 point to point).
+            if (AppSettings.immersive(this)
+                    || SecondaryDisplay.currentId(this) != Display.DEFAULT_DISPLAY) {
                 // Sticky immersive: a swipe shows the bars briefly and they hide
                 // again on their own, so a gesture at the edge of the desktop
                 // does not leave them shown.
@@ -532,10 +1007,36 @@ public final class SessionActivity extends Activity
     /** Whether this window is visible, for a session that starts after it is. */
     private boolean started;
 
+    /** The display listener outlives onStop in secondary-display keep-alive. */
+    private boolean displayListenerRegistered;
+
     @Override
     protected void onStart() {
         super.onStart();
         started = true;
+        final DisplayManager dm = getSystemService(DisplayManager.class);
+        if (dm != null && !displayListenerRegistered) {
+            dm.registerDisplayListener(displayListener, null);
+            displayListenerRegistered = true;
+        }
+        // A monitor plugged in while this screen was away (the listener
+        // is unregistered then, unless secondary-display keep-alive held
+        // it) is picked up on return, the same as a replug in front of
+        // the user. No-op when already hosted or none is attached. The
+        // mirror case too: unplugged while locked/away, when no removal
+        // event was delivered, leaves a Presentation on a display that
+        // no longer exists — take the desktop back first, then rescan.
+        if (presentation != null && dm != null) {
+            final Display hosted = dm.getDisplay(presentationDisplayId);
+            if (hosted == null || hosted.getState() == Display.STATE_OFF) {
+                Log.i(TAG, "display " + presentationDisplayId
+                        + " gone while away; desktop back on phone");
+                unhostFromExternalDisplay();
+            }
+        }
+        if (presentation == null && view != null) {
+            scheduleMaybeHost();
+        }
         // Here rather than in onCreate, so that changing the setting applies to
         // the running session, as the immersive setting does in
         // onWindowFocusChanged.
@@ -568,6 +1069,31 @@ public final class SessionActivity extends Activity
     protected void onStop() {
         super.onStop();
         started = false;
+        // Secondary-display keep-alive: the desktop is on the monitor, so
+        // this window stopping (the user switched to another app to use
+        // the phone by touch, and PiP was refused or unavailable) must
+        // not freeze the monitor. The backend keeps producing frames,
+        // the Presentation is left up, and the session timeout stays
+        // disarmed — the desktop is on screen, just not this one.
+        // Input is still suspended and held keys released: the mouse
+        // and keyboard belong to the foreground app until return.
+        //
+        // Locking is the exception, deliberately: a locked phone blacks
+        // the monitor and pauses output, so the remote desktop is not
+        // left showing to whoever walks past; unlocking resumes it.
+        // Finishing likewise pauses as before.
+        final boolean keepAlive = presentation != null && !isFinishing()
+                && !locked();
+        if (!keepAlive) {
+            // No pending replug host either: onStart rescans on return.
+            // (Keep-alive keeps both, so a replug while away re-hosts.)
+            displayHandler.removeCallbacks(maybeHost);
+            final DisplayManager dm = getSystemService(DisplayManager.class);
+            if (dm != null && displayListenerRegistered) {
+                dm.unregisterDisplayListener(displayListener);
+                displayListenerRegistered = false;
+            }
+        }
         if (view != null) {
             view.suspendInput();
         }
@@ -578,8 +1104,13 @@ public final class SessionActivity extends Activity
             if (AppSettings.releaseKeys(this)) {
                 session.backend().releaseAllKeys();
             }
-            session.backend().focus(false);
-            session.onScreen(false);
+            if (!keepAlive) {
+                session.backend().focus(false);
+                session.onScreen(false);
+            } else {
+                Log.i(TAG, "stopped with desktop on monitor; output kept "
+                        + "live for secondary display");
+            }
         }
         // The panel polls the connection once a second while it is open; stop
         // polling while the screen is not visible.
@@ -623,10 +1154,23 @@ public final class SessionActivity extends Activity
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        displayHandler.removeCallbacks(maybeHost);
+        if (displayListenerRegistered) {
+            final DisplayManager dm = getSystemService(DisplayManager.class);
+            if (dm != null) {
+                dm.unregisterDisplayListener(displayListener);
+            }
+            displayListenerRegistered = false;
+        }
         // A dialog still open when its activity is destroyed leaks its window.
         if (panel != null) {
             panel.dismiss();
             panel = null;
+        }
+        if (presentation != null) {
+            presentation.dismiss();
+            presentation = null;
+            presentationDisplayId = -1;
         }
         dialogs.dismissAll();
         if (session != null && view != null) {

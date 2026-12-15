@@ -586,10 +586,25 @@ public final class Chrome {
      */
     public void drawCursor(Canvas c, android.graphics.Bitmap shape, float hotX, float hotY,
                            float screenX, float screenY, Paint bitmapPaint) {
+        drawCursor(c, shape, hotX, hotY, screenX, screenY, bitmapPaint, cfg.density);
+    }
+
+    /**
+     * As above, with the density of the display the cursor is actually drawn
+     * on. It differs from {@link Config#density} when the desktop is hosted
+     * on an external display (Presentation) while the config was built from
+     * the phone's metrics: scaling a 32 px server cursor by a phone density
+     * of ~3 makes it ~96 px on a monitor. An external monitor is density 1,
+     * so the server shape renders at its native Windows size.
+     */
+    public void drawCursor(Canvas c, android.graphics.Bitmap shape, float hotX, float hotY,
+                           float screenX, float screenY, Paint bitmapPaint,
+                           float displayDensity) {
         if (shape == null || shape.isRecycled()) {
             return;
         }
-        float k = Math.max(cfg.density, 1.0f);
+        float k = Math.max(displayDensity, 1.0f)
+                * Math.max(0.25f, Math.min(cfg.cursorScale, 3.0f));
         final int longest = Math.max(shape.getWidth(), shape.getHeight());
         if (longest > 32) {
             k *= 32.0f / longest;

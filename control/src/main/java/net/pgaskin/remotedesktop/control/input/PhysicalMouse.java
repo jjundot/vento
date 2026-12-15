@@ -153,6 +153,9 @@ public final class PhysicalMouse {
      */
     public void cancel() {
         havePosition = false;
+        // Both button sources, or the next key-delivered side button would
+        // resurrect whatever motion last reported as held.
+        motionButtons = 0;
         keyButtons = 0;
         wheel.reset();
         if (held != 0) {
@@ -204,6 +207,9 @@ public final class PhysicalMouse {
             case MotionEvent.ACTION_SCROLL -> scroll(
                     ev.getAxisValue(MotionEvent.AXIS_HSCROLL),
                     ev.getAxisValue(MotionEvent.AXIS_VSCROLL));
+            case MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_EXIT -> {
+            }
+            case MotionEvent.ACTION_CANCEL -> cancel();
             default -> {
                 return false;
             }
@@ -231,6 +237,13 @@ public final class PhysicalMouse {
                 seen = true;
             }
             case MotionEvent.ACTION_HOVER_EXIT -> havePosition = false;
+            // Some ROMs deliver button changes (side buttons especially) as
+            // generic motion rather than touch or captured-pointer events;
+            // without these the press is simply dropped.
+            case MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE,
+                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP ->
+                    buttonState(ev.getButtonState());
+            case MotionEvent.ACTION_CANCEL -> cancel();
             case MotionEvent.ACTION_SCROLL -> scroll(
                     ev.getAxisValue(MotionEvent.AXIS_HSCROLL),
                     ev.getAxisValue(MotionEvent.AXIS_VSCROLL));
@@ -270,6 +283,9 @@ public final class PhysicalMouse {
                 buttonState(ev.getButtonState());
                 havePosition = false;
             }
+            case MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE,
+                 MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP ->
+                    buttonState(ev.getButtonState());
             case MotionEvent.ACTION_CANCEL -> cancel();
             default -> {
                 return false;
@@ -280,10 +296,11 @@ public final class PhysicalMouse {
 
     /** True for a mouse or a trackball-like device, false for a finger or a stylus. */
     public static boolean isMouse(MotionEvent ev) {
-        // SOURCE_MOUSE, and SOURCE_MOUSE_RELATIVE for a captured or trackpad
-        // device that reports relative motion of its own accord.
+        // SOURCE_MOUSE (0x2002), and SOURCE_MOUSE_RELATIVE (0x20004) for a
+        // captured or trackpad device that reports relative motion of its
+        // own accord.
         final int source = ev.getSource();
-        if ((source & 0x2002) == 0x2002 || (source & 0x8002) == 0x8002) {
+        if ((source & 0x2002) == 0x2002 || (source & 0x20004) == 0x20004) {
             // A stylus reports SOURCE_MOUSE on some devices; it is a third input
             // model (absolute, and with a hover of its own) and not this one.
             return ev.getPointerCount() == 0

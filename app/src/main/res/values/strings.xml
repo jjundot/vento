@@ -120,6 +120,11 @@
     <string name="settings_keep_awake_summary">Disable the screen timeout while connected.</string>
     <string name="settings_immersive">Full screen</string>
     <string name="settings_immersive_summary">Hide the system bars while connected.</string>
+    <string name="settings_secondary_display">Open sessions on external display</string>
+    <string name="settings_secondary_display_summary">When a monitor is attached, open the session on it instead of the phone screen. For phones without a desktop mode.</string>
+    <string name="session_secondary_display_on">Session on external display (%1$d×%2$d).</string>
+    <string name="session_secondary_display_note">The session is on the external display (%1$d×%2$d).\nMouse and keyboard drive the session; tap Ctrl+Alt to switch the mouse back to this screen, and again to return. This screen also shows status and prompts.</string>
+    <string name="session_secondary_display_removed">External display disconnected; session kept running.</string>
     <string name="settings_private_ime">Treat the desktop as a password field</string>
     <string name="settings_private_ime_summary">Disable IME suggestions, auto-correction, and learning.</string>
     <string name="settings_modifier_resets_ime">Reset IME state when pressing modifiers</string>

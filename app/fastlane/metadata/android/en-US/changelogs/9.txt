@@ -1,0 +1,3 @@
+* Secondary display mode: open sessions fullscreen on an external display (monitor or glasses) while the phone screen captures mouse and keyboard input.
+* Single-monitor desktop sized to the external display; cursor rendered 1:1 with adjustable size.
+* Switching apps keeps the external desktop live (picture-in-picture); replugging the display re-hosts automatically; phone soft keyboard disabled while on the external display.
