@@ -5,7 +5,11 @@ package net.pgaskin.remotedesktop;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.KeyguardManager;
+import android.app.PictureInPictureParams;
 import android.app.Presentation;
+import android.content.res.Configuration;
+import android.util.Rational;
 import androidx.appcompat.app.AlertDialog;
 
 import com.google.android.material.button.MaterialButton;
@@ -497,12 +501,77 @@ public final class SessionActivity extends Activity
                 }
             };
 
+    /**
+     * Leaving for another app while the desktop is on the monitor: shrink
+     * to picture-in-picture instead of stopping. A PiP activity is paused,
+     * never stopped, so {@link #onStop} never pauses the backend and the
+     * Presentation keeps compositing — the monitor stays a live view of
+     * the desktop while the phone is used by touch for something else.
+     * The PiP window itself is just the note; the desktop is on the
+     * monitor, and tapping the window returns here and re-captures input.
+     *
+     * <p>Only in secondary-display mode: a session in this window has
+     * nothing to keep alive off screen, and PiP of the desktop itself
+     * would fight the viewport. If the ROM refuses PiP (permission off,
+     * no PiP on this device), {@link #onStop} keeps the output running
+     * as a fallback.
+     */
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (presentation == null || session == null || session.isClosed()
+                || isInPictureInPictureMode()) {
+            return;
+        }
+        try {
+            enterPictureInPictureMode(new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(16, 9))
+                    .build());
+        } catch (RuntimeException e) {
+            Log.w(TAG, "picture-in-picture refused; relying on onStop "
+                    + "keep-alive", e);
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip,
+            Configuration newConfig) {
+        super.onPictureInPictureModeChanged(inPip, newConfig);
+        if (inPip) {
+            // Input belongs to whatever app is now in front: release
+            // everything held at the far end, as onStop would. Pointer
+            // capture ends with the window focus; syncCapture on return
+            // (onResume / window focus) takes it back in remote mode.
+            if (view != null) {
+                view.suspendInput();
+            }
+            if (session != null && AppSettings.releaseKeys(this)) {
+                session.backend().releaseAllKeys();
+            }
+        } else if (capture != null) {
+            capture.requestFocus();
+            capture.syncCapture();
+        }
+        Log.i(TAG, "picture-in-picture " + (inPip ? "entered" : "left")
+                + "; presentation " + (presentation != null));
+    }
+
+    /** Whether the keyguard is up (locked or showing). */
+    private boolean locked() {
+        final KeyguardManager km = getSystemService(KeyguardManager.class);
+        return km != null && (km.isKeyguardLocked() || km.isKeyguardShowing());
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         refreshSettings();
         if (capture != null) {
             // The capture setting may have changed on the settings screen.
+            // Also the return path from another app / PiP: take the mouse
+            // and keyboard back (remote mode) without the user touching
+            // anything.
+            capture.requestFocus();
             capture.syncCapture();
         }
         if (awaitingSetup != null) {
@@ -757,13 +826,17 @@ public final class SessionActivity extends Activity
     /** Whether this window is visible, for a session that starts after it is. */
     private boolean started;
 
+    /** The display listener outlives onStop in secondary-display keep-alive. */
+    private boolean displayListenerRegistered;
+
     @Override
     protected void onStart() {
         super.onStart();
         started = true;
         final DisplayManager dm = getSystemService(DisplayManager.class);
-        if (dm != null) {
+        if (dm != null && !displayListenerRegistered) {
             dm.registerDisplayListener(displayListener, null);
+            displayListenerRegistered = true;
         }
         // Here rather than in onCreate, so that changing the setting applies to
         // the running session, as the immersive setting does in
@@ -797,9 +870,27 @@ public final class SessionActivity extends Activity
     protected void onStop() {
         super.onStop();
         started = false;
-        final DisplayManager dm = getSystemService(DisplayManager.class);
-        if (dm != null) {
-            dm.unregisterDisplayListener(displayListener);
+        // Secondary-display keep-alive: the desktop is on the monitor, so
+        // this window stopping (the user switched to another app to use
+        // the phone by touch, and PiP was refused or unavailable) must
+        // not freeze the monitor. The backend keeps producing frames,
+        // the Presentation is left up, and the session timeout stays
+        // disarmed — the desktop is on screen, just not this one.
+        // Input is still suspended and held keys released: the mouse
+        // and keyboard belong to the foreground app until return.
+        //
+        // Locking is the exception, deliberately: a locked phone blacks
+        // the monitor and pauses output, so the remote desktop is not
+        // left showing to whoever walks past; unlocking resumes it.
+        // Finishing likewise pauses as before.
+        final boolean keepAlive = presentation != null && !isFinishing()
+                && !locked();
+        if (!keepAlive) {
+            final DisplayManager dm = getSystemService(DisplayManager.class);
+            if (dm != null && displayListenerRegistered) {
+                dm.unregisterDisplayListener(displayListener);
+                displayListenerRegistered = false;
+            }
         }
         if (view != null) {
             view.suspendInput();
@@ -811,8 +902,13 @@ public final class SessionActivity extends Activity
             if (AppSettings.releaseKeys(this)) {
                 session.backend().releaseAllKeys();
             }
-            session.backend().focus(false);
-            session.onScreen(false);
+            if (!keepAlive) {
+                session.backend().focus(false);
+                session.onScreen(false);
+            } else {
+                Log.i(TAG, "stopped with desktop on monitor; output kept "
+                        + "live for secondary display");
+            }
         }
         // The panel polls the connection once a second while it is open; stop
         // polling while the screen is not visible.
@@ -856,6 +952,13 @@ public final class SessionActivity extends Activity
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (displayListenerRegistered) {
+            final DisplayManager dm = getSystemService(DisplayManager.class);
+            if (dm != null) {
+                dm.unregisterDisplayListener(displayListener);
+            }
+            displayListenerRegistered = false;
+        }
         // A dialog still open when its activity is destroyed leaks its window.
         if (panel != null) {
             panel.dismiss();

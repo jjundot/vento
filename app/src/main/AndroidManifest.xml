@@ -156,6 +156,8 @@
             android:exported="true"
             android:documentLaunchMode="intoExisting"
             android:autoRemoveFromRecents="true"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
             android:theme="@style/Theme.RemoteDesktop.Session"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density" />
 
