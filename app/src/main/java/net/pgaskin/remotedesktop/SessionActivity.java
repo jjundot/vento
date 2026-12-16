@@ -1082,8 +1082,14 @@ public final class SessionActivity extends Activity
         // the monitor and pauses output, so the remote desktop is not
         // left showing to whoever walks past; unlocking resumes it.
         // Finishing likewise pauses as before.
-        final boolean keepAlive = presentation != null && !isFinishing()
-                && !locked();
+        // Phone-screen sessions keep alive too: pausing the backend
+        // (focus(false)) stalls RDP heartbeat/read, and the transport is
+        // declared dead after about a minute in the background, forcing a
+        // reconnect on return. The foreground service already keeps the
+        // process resident; keeping output live costs some battery while
+        // away, which beats losing the session.
+        final boolean keepAlive = !isFinishing() && !locked()
+                && session != null && !session.isClosed();
         if (!keepAlive) {
             // No pending replug host either: onStart rescans on return.
             // (Keep-alive keeps both, so a replug while away re-hosts.)
