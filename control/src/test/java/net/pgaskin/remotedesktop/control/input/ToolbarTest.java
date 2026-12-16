@@ -190,7 +190,10 @@ public class ToolbarTest {
     @Test
     public void theKeyboardTakesTheBottomOfTheBand() {
         final Harness h = bar();
-        final float keyboard = h.cfg.dp(200);
+        // 100 dp, not 200: six buttons and a grip are 288 dp, and the band
+        // left by a 200 dp keyboard on this 1080 px view is shorter than the
+        // column, which then clamps to the top instead of the band's bottom.
+        final float keyboard = h.cfg.dp(100);
         h.toolbar.setInsets(0, 0, keyboard);
         h.toolbar.setPosition(1f);
         assertEquals(h.viewH - keyboard, h.toolbar.bottom(), 0.01f);
