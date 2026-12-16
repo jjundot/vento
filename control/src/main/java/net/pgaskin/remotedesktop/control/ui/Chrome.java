@@ -231,31 +231,25 @@ public final class Chrome {
         final int save = c.save();
         c.clipPath(path);
         for (FloatingMouse.Bounds part : mouse.parts()) {
-            final boolean down = mouse.pressed(part.part());
+            // A body long press lights the right button it just clicked.
+            final boolean down = mouse.pressed(part.part())
+                    || (part.part() == FloatingMouse.Part.RIGHT
+                            && mouse.longPressRightActive());
             box.set(part.left(), part.top(), part.right(), part.bottom());
             switch (part.part()) {
                 case LEFT, RIGHT -> {
                     panel.setColor(down ? 0x99ffffff : 0x26ffffff);
                     c.drawRect(box, panel);
                 }
-                case PAD -> {
+                case BODY -> {
                     panel.setColor(down ? 0x33ffffff : 0x14ffffff);
                     c.drawRect(box, panel);
-                }
-                case HANDLE -> {
-                    panel.setColor(down ? 0x66ffffff : 0x2affffff);
-                    c.drawRect(box, panel);
-                    panel.setColor(0xaaffffff);
-                    for (int i = -2; i <= 2; i++) {
-                        c.drawCircle(cx + i * cfg.dp(12), part.centreY(),
-                                cfg.dp(2), panel);
-                    }
                 }
                 default -> {
                 }
             }
         }
-        // Seams: between the buttons, and where buttons meet the pad.
+        // Seams: between the buttons, and where buttons meet the body.
         final FloatingMouse.Bounds left = mouse.bounds(FloatingMouse.Part.LEFT);
         if (left != null) {
             panel.setColor(0x59ffffff);
@@ -263,6 +257,13 @@ public final class Chrome {
             c.drawRect(l, left.bottom() - cfg.dp(0.75f), r, left.bottom() + cfg.dp(0.75f), panel);
         }
         c.restoreToCount(save);
+        if (mouse.longPressRightActive()) {
+            // Ripple ring where the long press fired, until the finger lifts.
+            marker.setColor(0xffffffff);
+            marker.setStrokeWidth(cfg.dp(2));
+            c.drawCircle(mouse.longPressX(), mouse.longPressY(), cfg.dp(18), marker);
+            marker.setStrokeWidth(1f);
+        }
         marker.setColor(0x8cffffff);
         c.drawPath(path, marker);
         // The wheel capsule, over the seam.

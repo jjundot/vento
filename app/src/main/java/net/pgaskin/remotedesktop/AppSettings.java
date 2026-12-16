@@ -32,7 +32,7 @@ public final class AppSettings {
     public static final String KEY_MAC_KEYS = "macKeys";           // Option and CMD on it
     public static final String KEY_CONTROLS = "controls";          // which controls the session has
     public static final String KEY_TOOLBAR_POS = "toolbarPos";     // ... and where that one sits, %
-    public static final String KEY_FLOATING_MOUSE_POS = "floatingMousePos"; // x,y as % of the surface
+    public static final String KEY_FLOATING_MOUSE_POS = "floatingMousePos"; // top-left x,y as % of the surface, may be <0 or >100 (off screen)
     public static final String KEY_CLIPBOARD_OUT = "clipboardOut";
     public static final String KEY_CLIPBOARD_IN = "clipboardIn";
     public static final String KEY_REGION_HINTS = "regionHints";  // where the controls are
@@ -302,13 +302,17 @@ public final class AppSettings {
         }
     }
 
-    /** Where the floating mouse sits, as fractions of the surface. */
+    /**
+     * Where the floating mouse's top-left corner sits, as fractions of the
+     * surface. Not clamped to [0, 1]: off-screen positions are how the
+     * cursor arrow reaches the far edges.
+     */
     public static float[] floatingMousePosition(Context ctx) {
         try {
             final String[] parts = ((String) value(ctx, KEY_FLOATING_MOUSE_POS)).split(",");
             return new float[]{
-                    Math.min(100, Math.max(0, Integer.parseInt(parts[0]))) / 100f,
-                    Math.min(100, Math.max(0, Integer.parseInt(parts[1]))) / 100f};
+                    Integer.parseInt(parts[0]) / 100f,
+                    Integer.parseInt(parts[1]) / 100f};
         } catch (RuntimeException e) {
             return new float[]{0.62f, 0.55f};
         }
@@ -316,8 +320,7 @@ public final class AppSettings {
 
     public static void setFloatingMousePosition(Context ctx, float x, float y) {
         prefs(ctx).edit().putString(KEY_FLOATING_MOUSE_POS,
-                Math.round(Math.min(1, Math.max(0, x)) * 100) + ","
-                        + Math.round(Math.min(1, Math.max(0, y)) * 100)).apply();
+                Math.round(x * 100) + "," + Math.round(y * 100)).apply();
     }
 
     public static void setToolbarPosition(Context ctx, float fraction) {

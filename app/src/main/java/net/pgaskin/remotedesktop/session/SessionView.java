@@ -279,7 +279,7 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         // Their own button/key sources, for the same reason the overlay has
         // one: a floating-window drag and a touchpad tap must not release
         // each other's buttons, and the full keyboard's modifiers are its own.
-        floatingMouse = new FloatingMouse(cfg, cursor.newButtonSource());
+        floatingMouse = new FloatingMouse(cfg, cursor.newButtonSource(), scheduler);
         fullKeyboard = new FullKeyboard(cfg, this, scheduler);
         keyboard = new ExtensionKeyboard(cfg, this, scheduler, keyList(ctx));
         // The three helpers the callbacks below delegate to, built before the
@@ -1152,7 +1152,29 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
 
     @Override
     public void onCursorChanged() {
+        // The floating mouse's top-left corner rides the cursor arrow;
+        // while the body is being dragged it is driving, not following.
+        if (syncFloatingMouseToCursor()) {
+            notifyPhoneWidgets();
+        }
         invalidate();
+    }
+
+    /**
+     * Align the floating mouse's top-left corner with the cursor arrow.
+     * Cursor coordinates are desktop-view pixels; the body lives on the
+     * phone surface in a secondary-display session, hence the scale back.
+     */
+    private boolean syncFloatingMouseToCursor() {
+        if (!floatingMouse.visible() || cursor.isRelative()) {
+            return false;
+        }
+        final float sx = externalW > 0 && phoneSurfaceW > 0 && getWidth() > 0
+                ? (float) getWidth() / phoneSurfaceW : 1f;
+        final float sy = externalW > 0 && phoneSurfaceH > 0 && getHeight() > 0
+                ? (float) getHeight() / phoneSurfaceH : 1f;
+        return floatingMouse.syncTopLeftTo(cursor.screenX() / sx,
+                cursor.screenY() / sy);
     }
 
     /**
@@ -1315,7 +1337,11 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
 
     @Override
     public void floatingMouseMoved(float fractionX, float fractionY) {
-        AppSettings.setFloatingMousePosition(getContext(), fractionX, fractionY);
+        // Re-align to the arrow first (the viewport may have panned under
+        // the drag), then persist where the body actually ended up.
+        syncFloatingMouseToCursor();
+        AppSettings.setFloatingMousePosition(getContext(),
+                floatingMouse.fractionX(), floatingMouse.fractionY());
     }
 
     @Override
@@ -1512,6 +1538,10 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
                     return false;
                 }
                 floatingMouse.toggle();
+                if (syncFloatingMouseToCursor()) {
+                    invalidate();
+                    notifyPhoneWidgets();
+                }
             }
             case TapRegions.FULL_KEYBOARD -> {
                 if (backend.viewOnly()) {
