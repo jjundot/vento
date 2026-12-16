@@ -12,6 +12,8 @@ import android.graphics.RectF;
 
 import net.pgaskin.remotedesktop.control.input.Config;
 import net.pgaskin.remotedesktop.control.input.ExtensionKeyboard;
+import net.pgaskin.remotedesktop.control.input.FloatingMouse;
+import net.pgaskin.remotedesktop.control.input.FullKeyboard;
 import net.pgaskin.remotedesktop.control.input.MouseOverlay;
 import net.pgaskin.remotedesktop.control.input.TapRegions;
 import net.pgaskin.remotedesktop.control.input.Toolbar;
@@ -196,6 +198,105 @@ public final class Chrome {
         corners[6] = corners[7] = bl;
         path.rewind();
         path.addRoundRect(r, corners, Path.Direction.CW);
+    }
+
+
+    // ---- the floating mouse ------------------------------------------------
+
+    /** The translucent floating window, in surface coordinates. */
+    public void drawFloatingMouse(Canvas c, FloatingMouse mouse) {
+        if (!mouse.visible() || mouse.windowRight() <= mouse.windowLeft()) {
+            return;
+        }
+        box.set(mouse.windowLeft(), mouse.windowTop(),
+                mouse.windowRight(), mouse.windowBottom());
+        panel.setColor(0x8c0b0f14);
+        c.drawRoundRect(box, cfg.dp(14), cfg.dp(14), panel);
+        marker.setColor(0x66ffffff);
+        c.drawRoundRect(box, cfg.dp(14), cfg.dp(14), marker);
+        for (FloatingMouse.Bounds b : mouse.parts()) {
+            box.set(b.left() + cfg.dp(3), b.top() + cfg.dp(3),
+                    b.right() - cfg.dp(3), b.bottom() - cfg.dp(3));
+            final boolean down = mouse.pressed(b.part());
+            switch (b.part()) {
+                case HANDLE -> {
+                    panel.setColor(down ? 0x66ffffff : 0x33ffffff);
+                    c.drawRoundRect(box, cfg.dp(8), cfg.dp(8), panel);
+                    // Grip dots: this bar drags the window.
+                    panel.setColor(0xaaffffff);
+                    for (int i = -2; i <= 2; i++) {
+                        c.drawCircle(b.centreX() + i * cfg.dp(12), b.centreY(),
+                                cfg.dp(2), panel);
+                    }
+                }
+                case PAD -> {
+                    panel.setColor(down ? 0x40ffffff : 0x1affffff);
+                    c.drawRoundRect(box, cfg.dp(10), cfg.dp(10), panel);
+                    marker.setColor(0x40ffffff);
+                    c.drawRoundRect(box, cfg.dp(10), cfg.dp(10), marker);
+                }
+                case WHEEL -> {
+                    panel.setColor(down ? 0x66ffffff : 0x2affffff);
+                    c.drawRoundRect(box, cfg.dp(10), cfg.dp(10), panel);
+                    text.setTextSize(cfg.dp(13));
+                    text.setTextAlign(Paint.Align.CENTER);
+                    text.setColor(0xccffffff);
+                    c.drawText("⇕", b.centreX(), b.centreY() + cfg.dp(5), text);
+                    text.setTextAlign(Paint.Align.LEFT);
+                }
+                case LEFT, RIGHT -> {
+                    panel.setColor(down ? 0x99ffffff : 0x40ffffff);
+                    c.drawRoundRect(box, cfg.dp(10), cfg.dp(10), panel);
+                    text.setTextSize(cfg.dp(13));
+                    text.setTextAlign(Paint.Align.CENTER);
+                    text.setColor(0xe8f0ff);
+                    c.drawText(b.part() == FloatingMouse.Part.LEFT ? "L" : "R",
+                            b.centreX(), b.centreY() + cfg.dp(5), text);
+                    text.setTextAlign(Paint.Align.LEFT);
+                }
+                case DISMISS -> {
+                    text.setTextSize(cfg.dp(14));
+                    text.setTextAlign(Paint.Align.CENTER);
+                    text.setColor(0xe8f0ff);
+                    c.drawText("✕", b.centreX(), b.centreY() + cfg.dp(5), text);
+                    text.setTextAlign(Paint.Align.LEFT);
+                }
+            }
+        }
+        marker.setColor(0x66ffffff);
+    }
+
+    // ---- the full keyboard ---------------------------------------------------
+
+    /** The bottom-anchored QWERTY, in surface coordinates. */
+    public void drawFullKeyboard(Canvas c, FullKeyboard keyboard) {
+        if (!keyboard.visible()) {
+            return;
+        }
+        for (FullKeyboard.Bounds b : keyboard.keys()) {
+            box.set(b.left() + cfg.dp(2), b.top() + cfg.dp(2),
+                    b.right() - cfg.dp(2), b.bottom() - cfg.dp(2));
+            final ExtensionKeyboard.Sticky sticky = keyboard.sticky(b.key());
+            final boolean down = keyboard.pressed(b.key());
+            panel.setColor(down ? 0x66ffffff
+                    : sticky == ExtensionKeyboard.Sticky.LOCKED ? 0x55ffffff
+                    : sticky == ExtensionKeyboard.Sticky.ONESHOT ? 0x40ffffff
+                    : 0x8c151a20);
+            c.drawRoundRect(box, cfg.dp(6), cfg.dp(6), panel);
+            marker.setColor(0x40ffffff);
+            c.drawRoundRect(box, cfg.dp(6), cfg.dp(6), marker);
+            keyPaint.setColor(sticky == ExtensionKeyboard.Sticky.OFF
+                    ? 0xd9ffffff : 0xffffffff);
+            c.drawText(b.key().label(), b.centreX(), b.centreY() + cfg.dp(4.5f),
+                    keyPaint);
+            if (sticky == ExtensionKeyboard.Sticky.LOCKED) {
+                final float half = keyPaint.measureText(b.key().label()) / 2;
+                panel.setColor(0xffffffff);
+                c.drawRect(b.centreX() - half, b.centreY() + cfg.dp(9),
+                        b.centreX() + half, b.centreY() + cfg.dp(10.2f), panel);
+            }
+        }
+        marker.setColor(0x66ffffff);
     }
 
     // ---- the extension keyboard --------------------------------------------

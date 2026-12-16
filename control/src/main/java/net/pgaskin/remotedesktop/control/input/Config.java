@@ -293,6 +293,7 @@ public final class Config {
     public boolean mouseCapture = true;
     public float mouseSpeed = 2.5f;     // 1.0 is the pointer profile the phone already applied
     public float mouseWheelStep = 0.5f; // detents per click (gearing; lower is faster); not wheelStepPx, which is finger travel
+    public float floatingMouseSpeed = 1.6f; // pad travel to cursor travel
     /** Remote cursor size multiplier: 0.75 small, 1 normal (32 px), 1.5 large. */
     public float cursorScale = 1.0f;
 
@@ -431,6 +432,7 @@ public final class Config {
         mouseCapture = o.mouseCapture;
         mouseSpeed = o.mouseSpeed;
         mouseWheelStep = o.mouseWheelStep;
+        floatingMouseSpeed = o.floatingMouseSpeed;
         cursorScale = o.cursorScale;
     }
 

@@ -19,6 +19,7 @@ public final class Keysym {
     // exception and is a level rather than a modifier (see fromAndroidKeyCode).
     public static final int SHIFT_L = 0xffe1;             // 65505
     public static final int SHIFT_R = 0xffe2;
+    public static final int CAPS_LOCK = 0xffe5;
     public static final int CONTROL_L = 0xffe3;           // 65507
     public static final int CONTROL_R = 0xffe4;
     public static final int ALT_L = 0xffe9;               // 65513

@@ -45,6 +45,10 @@ public final class TapRegions {
     public static final String INFORMATION = "information";
     public static final String KEYBOARD = "keyboard";
     public static final String MOUSE = "mouse";
+    /** Toolbar-only: the floating virtual mouse. */
+    public static final String FLOATING_MOUSE = "floatingMouse";
+    /** Toolbar-only: the built-in full keyboard. */
+    public static final String FULL_KEYBOARD = "fullKeyboard";
 
     private final List<Region> regions;
 

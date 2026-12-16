@@ -16,9 +16,9 @@ import org.junit.Test;
 import java.util.List;
 
 /**
- * The toolbar: four buttons and a grip on the left edge of the harness's
+ * The toolbar: six buttons and a grip on the left edge of the harness's
  * 2400×1080 view at density 2.625, so a button is 115.5 px (44 dp) square, the
- * grip is 63 px (24 dp), and the whole column is 525 px: the 200 dp the
+ * grip is 63 px (24 dp), and the whole column is 756 px: the 288 dp the
  * platform will give back per edge.
  */
 public class ToolbarTest {
@@ -36,13 +36,13 @@ public class ToolbarTest {
     // ---- the buttons -------------------------------------------------------
 
     @Test
-    public void theColumnIsFourButtonsAndAGripOnTheLeftEdge() {
+    public void theColumnIsSixButtonsAndAGripOnTheLeftEdge() {
         final Harness h = bar();
-        assertEquals(4, h.toolbar.items().size());
+        assertEquals(6, h.toolbar.items().size());
         assertEquals(0f, h.toolbar.left(), 0.01f);
         assertEquals(h.cfg.dp(44), h.toolbar.right(), 0.01f);
-        assertEquals(h.cfg.dp(200), h.toolbar.bottom() - h.toolbar.top(), 0.01f);
-        for (int i = 0; i < 4; i++) {
+        assertEquals(h.cfg.dp(288), h.toolbar.bottom() - h.toolbar.top(), 0.01f);
+        for (int i = 0; i < 6; i++) {
             final Toolbar.Bounds b = h.toolbar.items().get(i);
             assertEquals(h.cfg.dp(44), b.height(), 0.01f);
             assertEquals(h.cfg.dp(44), b.width(), 0.01f);
@@ -50,7 +50,7 @@ public class ToolbarTest {
         final Toolbar.Bounds grip = h.toolbar.grip();
         assertNotNull(grip);
         assertEquals("the grip is under the buttons, away from disconnect",
-                h.toolbar.items().get(3).bottom(), grip.top(), 0.01f);
+                h.toolbar.items().get(5).bottom(), grip.top(), 0.01f);
     }
 
     /**

@@ -103,7 +103,8 @@ public final class Toolbar implements TouchRouter.Claim {
     }
 
     /**
-     * The four the tap regions already declare, in the order a column of them
+     * The four the tap regions already declare, plus the floating mouse and
+     * full keyboard, in the order a column of them
      * reads; what each one does is up to the host.
      */
     public static List<Item> standard() {
@@ -111,7 +112,9 @@ public final class Toolbar implements TouchRouter.Claim {
                 new Item(TapRegions.DISCONNECT, "disconnect"),
                 new Item(TapRegions.INFORMATION, "info"),
                 new Item(TapRegions.KEYBOARD, "keyboard"),
-                new Item(TapRegions.MOUSE, "mouse"));
+                new Item(TapRegions.MOUSE, "mouse"),
+                new Item(TapRegions.FLOATING_MOUSE, "mouse"),
+                new Item(TapRegions.FULL_KEYBOARD, "keyboard"));
     }
 
     public void setListener(Listener l) {

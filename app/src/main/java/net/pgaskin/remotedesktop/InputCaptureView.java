@@ -5,6 +5,7 @@ package net.pgaskin.remotedesktop;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.view.MotionEvent;
 import android.view.View;
@@ -45,6 +46,23 @@ public final class InputCaptureView extends View {
         setBackgroundColor(0xff000000);
         setFocusable(true);
         setFocusableInTouchMode(true);
+        // The floating mouse and full keyboard are drawn here, on the
+        // phone, while the desktop is on the monitor; their touches are
+        // claimed by the desktop view's router after the scaling below,
+        // and pointers outside them keep driving the desktop directly.
+        target.setPhoneWidgetsListener(this::invalidate);
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        target.setPhoneSurfaceSize(w, h);
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+        super.onDraw(c);
+        target.drawPhoneWidgets(c);
     }
 
     /**
