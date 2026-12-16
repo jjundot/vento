@@ -64,6 +64,8 @@ final class KeyIcons {
     static final String KEYBOARD = "keyboard";
     static final String MOUSE = "mouse";
     static final String GRIP = "grip";
+    static final String FLOATING_MOUSE = "floating_mouse";
+    static final String FULL_KEYBOARD = "full_keyboard";
 
     private static final Map<String, Icon> CACHE = new HashMap<>();
 
@@ -103,6 +105,8 @@ final class KeyIcons {
             case KEYBOARD -> new Icon(keyboard(), 0.09f);
             case MOUSE -> new Icon(mouse(), 0.09f);
             case GRIP -> new Icon(grip(), 0.09f);
+            case FLOATING_MOUSE -> new Icon(floatingMouse(), 0.09f);
+            case FULL_KEYBOARD -> new Icon(fullKeyboard(), 0.09f);
             default -> null;
         };
     }
@@ -308,6 +312,27 @@ final class KeyIcons {
         p.addRoundRect(r, 0.22f, 0.22f, Path.Direction.CW);
         p.moveTo(0.50f, 0.22f);
         p.lineTo(0.50f, 0.38f);
+        return p;
+    }
+
+    /** A mouse in a dashed-feeling frame: the floating window, not the strip. */
+    private static Path floatingMouse() {
+        final Path p = new Path();
+        final RectF frame = new RectF(0.04f, 0.04f, 0.96f, 0.96f);
+        p.addRoundRect(frame, 0.12f, 0.12f, Path.Direction.CW);
+        final RectF r = new RectF(0.36f, 0.22f, 0.64f, 0.78f);
+        p.addRoundRect(r, 0.14f, 0.14f, Path.Direction.CW);
+        p.moveTo(0.50f, 0.34f);
+        p.lineTo(0.50f, 0.46f);
+        return p;
+    }
+
+    /** A keyboard with a filled top row: the full QWERTY, not the IME. */
+    private static Path fullKeyboard() {
+        final Path p = keyboard();
+        for (float x = 0.14f; x < 0.82f; x += 0.18f) {
+            p.addRect(x, 0.30f, x + 0.10f, 0.38f, Path.Direction.CW);
+        }
         return p;
     }
 
