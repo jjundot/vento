@@ -112,6 +112,9 @@ public final class SessionActivity extends Activity
     private Session session;
     private SessionView view;
 
+    /** Whether this window is visible, for a session that starts after it is. */
+    private boolean started;
+
     /**
      * The desktop on an external display, when this activity is on the
      * phone and a monitor is attached ({@link SecondaryDisplay}): the view
@@ -1018,9 +1021,6 @@ public final class SessionActivity extends Activity
             session.backend().focus(true);
         }
     }
-
-    /** Whether this window is visible, for a session that starts after it is. */
-    private boolean started;
 
     /** The display listener outlives onStop in secondary-display keep-alive. */
     private boolean displayListenerRegistered;

@@ -987,24 +987,6 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         switch (ev.getKeyCode()) {
             case KeyEvent.KEYCODE_BACK -> button = MotionEvent.BUTTON_BACK;
             case KeyEvent.KEYCODE_FORWARD -> button = MotionEvent.BUTTON_FORWARD;
-            case TapRegions.FLOATING_MOUSE -> {
-                if (backend.viewOnly()) {
-                    return false;
-                }
-                floatingMouse.toggle();
-            }
-            case TapRegions.FULL_KEYBOARD -> {
-                if (backend.viewOnly()) {
-                    return false;
-                }
-                // Mutually exclusive with the system IME + extension row:
-                // showing the full keyboard hides both, and vice versa is
-                // handled where the row is shown (SoftInput via toggle).
-                if (!fullKeyboard.visible()) {
-                    softInput.setKeyboardVisible(false);
-                }
-                fullKeyboard.toggle();
-            }
             default -> {
                 return false;
             }
@@ -1524,6 +1506,24 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
                     return false;
                 }
                 softInput.toggleKeyboard();
+            }
+            case TapRegions.FLOATING_MOUSE -> {
+                if (backend.viewOnly()) {
+                    return false;
+                }
+                floatingMouse.toggle();
+            }
+            case TapRegions.FULL_KEYBOARD -> {
+                if (backend.viewOnly()) {
+                    return false;
+                }
+                // Mutually exclusive with the system IME + extension row:
+                // showing the full keyboard hides both, and vice versa is
+                // handled where the row is shown (SoftInput via toggle).
+                if (!fullKeyboard.visible()) {
+                    softInput.setKeyboardVisible(false);
+                }
+                fullKeyboard.toggle();
             }
             default -> {
                 return false;
