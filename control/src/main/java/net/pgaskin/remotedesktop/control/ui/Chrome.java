@@ -603,7 +603,7 @@ public final class Chrome {
         if (shape == null || shape.isRecycled()) {
             return;
         }
-        float k = Math.max(displayDensity, 1.0f)
+        float k = Math.max(displayDensity, 0.25f)
                 * Math.max(0.25f, Math.min(cfg.cursorScale, 3.0f));
         final int longest = Math.max(shape.getWidth(), shape.getHeight());
         if (longest > 32) {

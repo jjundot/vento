@@ -1556,12 +1556,14 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
             // pointer.
             return;
         }
-        // On an external display the server shape renders 1:1 (32 px, the
-        // native Windows cursor); cfg.density is the phone's, and scaling by
-        // it made the cursor ~3x too large on the monitor.
+        // The server shape scales with the desktop as drawn: 1:1 on an
+        // external display (32 px, the native Windows cursor), and by the
+        // viewport scale on the phone. Scaling by cfg.density (the phone's
+        // ~3) made the cursor ~3x too large relative to the desktop content
+        // on both.
         chrome.drawCursor(c, cursorShape, cursorHotX, cursorHotY,
                 cursor.screenX(), cursor.screenY(), bitmapPaint,
-                externalW > 0 ? 1.0f : cfg.density);
+                externalW > 0 ? 1.0f : viewport.getScale());
     }
 
     /** Release the mirror's bitmaps. The backend outlives the view. */
