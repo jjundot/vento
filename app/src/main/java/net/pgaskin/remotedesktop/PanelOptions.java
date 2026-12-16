@@ -283,8 +283,16 @@ final class PanelOptions {
                 menu.getMenu().findItem(i).setChecked(true);
             }
         }
+        final boolean customSize = o.key().equals("DesktopSize");
+        if (customSize) {
+            menu.getMenu().add(Menu.NONE, choices.size(), choices.size(), "Custom…");
+        }
         menu.setOnMenuItemClickListener(item -> {
-            set(o, choices.get(item.getItemId()).value());
+            if (customSize && item.getItemId() == choices.size()) {
+                customSizeDialog(anchor, o);
+            } else {
+                set(o, choices.get(item.getItemId()).value());
+            }
             return true;
         });
         menu.show();
@@ -301,6 +309,37 @@ final class PanelOptions {
      * rotation destroys that window with the activity; detaching the row covers
      * both that and the rebuild a changed backend causes.
      */
+    /** A hand-typed desktop size, e.g. a foldable inner display's. */
+    private void customSizeDialog(View anchor, BackendOption o) {
+        final Context ctx = anchor.getContext();
+        final android.widget.EditText input = new android.widget.EditText(ctx);
+        input.setHint("2480x2200");
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        final String current = value(o);
+        if (current.matches("\\d+x\\d+")) {
+            input.setText(current);
+            input.setSelection(current.length());
+        }
+        new MaterialAlertDialogBuilder(ctx, R.style.ThemeOverlay_RemoteDesktop_Dialog)
+                .setTitle(o.label())
+                .setView(input)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (d, w) -> {
+                    final String v = input.getText().toString().trim()
+                            .replace("×", "x").replace("*", "x").replace(" ", "");
+                    final java.util.regex.Matcher m =
+                            java.util.regex.Pattern.compile("(\\d+)x(\\d+)").matcher(v);
+                    if (m.matches()) {
+                        final int width = Integer.parseInt(m.group(1));
+                        final int height = Integer.parseInt(m.group(2));
+                        if (width >= 200 && width <= 4096 && height >= 200 && height <= 4096) {
+                            set(o, width + "x" + height);
+                        }
+                    }
+                })
+                .show();
+    }
+
     private void described(View anchor, BackendOption o, List<BackendOption.Choice> choices) {
         final Context ctx = anchor.getContext();
         final LayoutInflater inf = LayoutInflater.from(ctx);

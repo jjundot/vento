@@ -371,6 +371,7 @@ pub(crate) const DESKTOP_SIZES: &[Choice] = &[
     choice("remote", "Do not change"),
     choice("device", "Match local device"),
     choice("3440x1440", "3440 × 1440"),
+    choice("2480x2200", "2480 × 2200 (fold inner)"),
     choice("2560x1080", "2560 × 1080"),
     choice("1920x1200", "1920 × 1200"),
     choice("1920x1080", "1920 × 1080"),
