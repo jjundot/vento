@@ -22,6 +22,12 @@ import java.util.List;
  * is ordinary typing, and a modifier held by touch is held only while the
  * finger is down unless it was armed/locked by a tap.
  *
+ * <p>Split layout, after Sogou's thumb keyboard: left and right halves
+ * with a gap in the middle for two thumbs, translucent so the desktop
+ * shows through. Swiping up off a key sends its small-print character
+ * (digits over the top letter row, symbols elsewhere); a plain tap sends
+ * the key itself.
+ *
  * <p>Geometry is in surface pixels with the same touch-scale mapping as
  * {@link FloatingMouse}: in a secondary-display session the keyboard is
  * drawn on the phone while touches arrive scaled into the desktop view.
@@ -37,7 +43,7 @@ public final class FullKeyboard implements TouchRouter.Claim {
     }
 
     public record Bounds(ExtensionKeyboard.Key key, float left, float top,
-                         float right, float bottom) {
+                         float right, float bottom, String swipeLabel) {
         public boolean contains(float x, float y) {
             return x >= left && x < right && y >= top && y < bottom;
         }
@@ -59,8 +65,13 @@ public final class FullKeyboard implements TouchRouter.Claim {
         }
     }
 
-    /** One key in a row, with its width in units of a letter key. */
-    private record Spec(ExtensionKeyboard.Key key, float units) {
+    /** One key in a half-row: width in letter units, plus its swipe-up key. */
+    private record Spec(ExtensionKeyboard.Key key, float units,
+                        String swipeLabel, int swipeKeysym) {
+    }
+
+    /** A row split into left and right halves with a thumb gap between. */
+    private record Row(List<Spec> left, List<Spec> right) {
     }
 
     private final Config cfg;
@@ -68,7 +79,8 @@ public final class FullKeyboard implements TouchRouter.Claim {
     private final Scheduler scheduler;
     private Listener listener;
 
-    private final List<List<Spec>> rows = layout();
+    private final List<Row> rows = layout();
+    private final List<Spec> allSpecs = new ArrayList<>();
     private final List<ExtensionKeyboard.Key> all = new ArrayList<>();
     private ExtensionKeyboard.Sticky[] state;
 
@@ -83,6 +95,9 @@ public final class FullKeyboard implements TouchRouter.Claim {
     private final long[] ptrDownT = new long[TouchFrame.MAX_POINTERS];
     private final boolean[] ptrConsumed = new boolean[TouchFrame.MAX_POINTERS];
     private final boolean[] ptrUsed = new boolean[TouchFrame.MAX_POINTERS]; // a key fired while held
+    private final float[] ptrDownX = new float[TouchFrame.MAX_POINTERS];
+    private final float[] ptrDownY = new float[TouchFrame.MAX_POINTERS];
+    private final boolean[] ptrSwiped = new boolean[TouchFrame.MAX_POINTERS];
     private int ptrCount;
 
     private ExtensionKeyboard.Key lastTapKey;
@@ -108,9 +123,14 @@ public final class FullKeyboard implements TouchRouter.Claim {
         this.cfg = cfg;
         this.sink = sink;
         this.scheduler = scheduler;
-        for (List<Spec> row : rows) {
-            for (Spec s : row) {
+        for (Row row : rows) {
+            for (Spec s : row.left()) {
                 all.add(s.key());
+                allSpecs.add(s);
+            }
+            for (Spec s : row.right()) {
+                all.add(s.key());
+                allSpecs.add(s);
             }
         }
         state = new ExtensionKeyboard.Sticky[all.size()];
@@ -163,7 +183,7 @@ public final class FullKeyboard implements TouchRouter.Claim {
     }
 
     private float rowHeight() {
-        return cfg.dp(52);
+        return cfg.dp(54);
     }
 
     public ExtensionKeyboard.Sticky sticky(ExtensionKeyboard.Key k) {
@@ -180,28 +200,41 @@ public final class FullKeyboard implements TouchRouter.Claim {
         return false;
     }
 
-    /** The laid-out keys, bottom-anchored, each row filling the width. */
+    /** The centre thumb gap, in surface pixels. */
+    public float gapPx() {
+        return Math.max(cfg.dp(24), Math.min(surfaceW * 0.16f, cfg.dp(260)));
+    }
+
+    /** The laid-out keys, bottom-anchored, split around the thumb gap. */
     public List<Bounds> keys() {
         final List<Bounds> out = new ArrayList<>();
         if (surfaceW <= 0 || surfaceH <= 0) {
             return out;
         }
         final float rh = rowHeight();
+        final float gap = gapPx();
+        final float halfW = (surfaceW - gap) / 2f;
         float top = surfaceH - rows.size() * rh;
-        for (List<Spec> row : rows) {
-            float units = 0;
-            for (Spec s : row) {
-                units += s.units();
-            }
-            float x = 0;
-            for (Spec s : row) {
-                final float w = surfaceW * s.units() / units;
-                out.add(new Bounds(s.key(), x, top, x + w, top + rh));
-                x += w;
-            }
+        for (Row row : rows) {
+            layoutHalf(out, row.left(), 0, halfW, top, rh);
+            layoutHalf(out, row.right(), halfW + gap, halfW, top, rh);
             top += rh;
         }
         return out;
+    }
+
+    private void layoutHalf(List<Bounds> out, List<Spec> specs,
+                            float left, float width, float top, float rh) {
+        float units = 0;
+        for (Spec s : specs) {
+            units += s.units();
+        }
+        float x = left;
+        for (Spec s : specs) {
+            final float w = width * s.units() / units;
+            out.add(new Bounds(s.key(), x, top, x + w, top + rh, s.swipeLabel()));
+            x += w;
+        }
     }
 
     // ---- TouchRouter.Claim ------------------------------------------------
@@ -228,6 +261,9 @@ public final class FullKeyboard implements TouchRouter.Claim {
         ptrId[ptrCount] = id;
         ptrKey[ptrCount] = hit;
         ptrDownT[ptrCount] = t;
+        ptrDownX[ptrCount] = sx;
+        ptrDownY[ptrCount] = sy;
+        ptrSwiped[ptrCount] = false;
         ptrConsumed[ptrCount] = false;
         ptrUsed[ptrCount] = false;
         ptrCount++;
@@ -249,6 +285,40 @@ public final class FullKeyboard implements TouchRouter.Claim {
     @Override
     public void claimMoved(int id, float x, float y, long t) {
         // A key stays the key it started on; sliding off does not retype.
+        // Sliding up past the threshold arms the swipe-up character, fired
+        // on release; it also cancels long-press/repeat for this finger.
+        final int i = indexOf(id);
+        if (i < 0 || ptrSwiped[i]) {
+            return;
+        }
+        final float dx = x / touchScaleX - ptrDownX[i];
+        final float dy = y / touchScaleY - ptrDownY[i];
+        if (dy < -cfg.dp(24) && Math.abs(dy) > Math.abs(dx)
+                && specOf(ptrKey[i]).swipeKeysym() != 0) {
+            ptrSwiped[i] = true;
+            if (longPressPtr == id) {
+                scheduler.removeCallbacks(longPress);
+                scheduler.removeCallbacks(repeat);
+                longPressKey = null;
+                longPressPtr = Integer.MIN_VALUE;
+            }
+            changed();
+        }
+    }
+
+    /** Whether this key's finger has armed its swipe-up character. */
+    public boolean swiped(ExtensionKeyboard.Key k) {
+        for (int i = 0; i < ptrCount; i++) {
+            if (ptrKey[i] == k && ptrSwiped[i]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Spec specOf(ExtensionKeyboard.Key k) {
+        final int i = all.indexOf(k);
+        return i < 0 ? new Spec(k, 1f, null, 0) : allSpecs.get(i);
     }
 
     @Override
@@ -258,6 +328,7 @@ public final class FullKeyboard implements TouchRouter.Claim {
             return;
         }
         final ExtensionKeyboard.Key key = ptrKey[i];
+        final boolean swiped = ptrSwiped[i];
         final boolean consumed = ptrConsumed[i];
         final boolean heldChord = ptrUsed[i] || t - ptrDownT[i] > 300;
         forget(i);
@@ -267,7 +338,12 @@ public final class FullKeyboard implements TouchRouter.Claim {
             longPressKey = null;
             longPressPtr = Integer.MIN_VALUE;
         }
-        if (!consumed && key.modifier() && heldChord
+        if (swiped && !key.modifier()) {
+            final Spec spec = specOf(key);
+            if (spec.swipeKeysym() != 0) {
+                fireKeysym(spec.swipeKeysym(), keyId(key));
+            }
+        } else if (!consumed && key.modifier() && heldChord
                 && sticky(key) == ExtensionKeyboard.Sticky.OFF) {
             // Held for a chord (or just held): release, do not arm.
             sink.keyUp(keyId(key));
@@ -326,13 +402,16 @@ public final class FullKeyboard implements TouchRouter.Claim {
     }
 
     private void fire(ExtensionKeyboard.Key k) {
+        fireKeysym(k.keysym(), keyId(k));
+    }
+
+    private void fireKeysym(int keysym, int id) {
         for (int i = 0; i < ptrCount; i++) {
             if (ptrKey[i].modifier()) {
                 ptrUsed[i] = true;
             }
         }
-        final int id = keyId(k);
-        sink.keyDown(k.keysym(), id);
+        sink.keyDown(keysym, id);
         sink.keyUp(id);
         releaseOneShotModifiers();
     }
@@ -415,6 +494,9 @@ public final class FullKeyboard implements TouchRouter.Claim {
         ptrDownT[i] = ptrDownT[ptrCount];
         ptrConsumed[i] = ptrConsumed[ptrCount];
         ptrUsed[i] = ptrUsed[ptrCount];
+        ptrDownX[i] = ptrDownX[ptrCount];
+        ptrDownY[i] = ptrDownY[ptrCount];
+        ptrSwiped[i] = ptrSwiped[ptrCount];
     }
 
     private void feedback(ExtensionKeyboard.Feedback what) {
@@ -432,60 +514,61 @@ public final class FullKeyboard implements TouchRouter.Claim {
     // ---- layout -----------------------------------------------------------
 
     private static Spec k(String label, int keysym) {
-        return new Spec(ExtensionKeyboard.Key.normal(label, keysym, 0), 1f);
+        return new Spec(ExtensionKeyboard.Key.normal(label, keysym, 0), 1f, null, 0);
     }
 
     private static Spec k(String label, int keysym, float units) {
-        return new Spec(ExtensionKeyboard.Key.normal(label, keysym, 0), units);
+        return new Spec(ExtensionKeyboard.Key.normal(label, keysym, 0), units, null, 0);
+    }
+
+    /** A letter/symbol key whose swipe-up sends {@code swipe}. */
+    private static Spec ks(String label, String swipe) {
+        return new Spec(ExtensionKeyboard.Key.normal(label, label.charAt(0), 0),
+                1f, swipe, swipe.charAt(0));
     }
 
     private static Spec rep(String label, int keysym, float units) {
-        return new Spec(ExtensionKeyboard.Key.normal(label, keysym, 0).repeating(), units);
+        return new Spec(ExtensionKeyboard.Key.normal(label, keysym, 0).repeating(),
+                units, null, 0);
     }
 
     private static Spec mod(String label, int keysym, float units) {
-        return new Spec(ExtensionKeyboard.Key.modifier(label, null, keysym, 0), units);
+        return new Spec(ExtensionKeyboard.Key.modifier(label, null, keysym, 0),
+                units, null, 0);
     }
 
-    private static List<List<Spec>> layout() {
-        final List<List<Spec>> rows = new ArrayList<>();
+    private static List<Row> layout() {
+        final List<Row> rows = new ArrayList<>();
+        // Utility row: the keys a thumb keyboard has no room for elsewhere.
+        rows.add(new Row(
+                List.of(k("Esc", Keysym.ESCAPE), rep("Tab", Keysym.TAB, 1.2f),
+                        k("Caps", Keysym.CAPS_LOCK, 1.3f), mod("Win", Keysym.SUPER_L, 1.2f)),
+                List.of(k("Menu", Keysym.MENU), rep("←", Keysym.LEFT, 1f),
+                        rep("↑", Keysym.UP, 1f), rep("→", Keysym.RIGHT, 1f),
+                        rep("⌫", Keysym.BACKSPACE, 1.4f))));
         // Letters are their lowercase keysyms; Shift held/armed at the far
         // end makes them capitals there, exactly as on a physical keyboard.
-        rows.add(List.of(
-                k("Esc", Keysym.ESCAPE, 1.2f),
-                k("1", '1'), k("2", '2'), k("3", '3'), k("4", '4'), k("5", '5'),
-                k("6", '6'), k("7", '7'), k("8", '8'), k("9", '9'), k("0", '0'),
-                k("-", '-'), k("=", '='),
-                rep("⌫", Keysym.BACKSPACE, 1.6f)));
-        rows.add(List.of(
-                rep("Tab", Keysym.TAB, 1.4f),
-                k("q", 'q'), k("w", 'w'), k("e", 'e'), k("r", 'r'), k("t", 't'),
-                k("y", 'y'), k("u", 'u'), k("i", 'i'), k("o", 'o'), k("p", 'p'),
-                k("[", '['), k("]", ']'), k("\\", '\\', 1.2f)));
-        rows.add(List.of(
-                k("Caps", Keysym.CAPS_LOCK, 1.6f),
-                k("a", 'a'), k("s", 's'), k("d", 'd'), k("f", 'f'), k("g", 'g'),
-                k("h", 'h'), k("j", 'j'), k("k", 'k'), k("l", 'l'),
-                k(";", ';'), k("'", '\''),
-                k("Enter", Keysym.RETURN, 1.9f)));
-        rows.add(List.of(
-                mod("Shift", Keysym.SHIFT_L, 2.0f),
-                k("z", 'z'), k("x", 'x'), k("c", 'c'), k("v", 'v'), k("b", 'b'),
-                k("n", 'n'), k("m", 'm'),
-                k(",", ','), k(".", '.'), k("/", '/'),
-                mod("Shift", Keysym.SHIFT_R, 1.6f),
-                rep("↑", Keysym.UP, 1f)));
-        rows.add(List.of(
-                mod("Ctrl", Keysym.CONTROL_L, 1.4f),
-                mod("Win", Keysym.SUPER_L, 1.2f),
-                mod("Alt", Keysym.ALT_L, 1.2f),
-                k("Space", ' ', 5.2f),
-                mod("Alt", Keysym.ISO_LEVEL3_SHIFT, 1.2f),
-                k("Menu", Keysym.MENU, 1.2f),
-                mod("Ctrl", Keysym.CONTROL_R, 1.4f),
-                rep("←", Keysym.LEFT, 1f),
-                rep("↓", Keysym.DOWN, 1f),
-                rep("→", Keysym.RIGHT, 1f)));
+        // Swipe up for the digit over the top row, Sogou-style; the boundary
+        // letters (g, v) appear on both halves, as they do there.
+        rows.add(new Row(
+                List.of(ks("q", "1"), ks("w", "2"), ks("e", "3"), ks("r", "4"), ks("t", "5")),
+                List.of(ks("y", "6"), ks("u", "7"), ks("i", "8"), ks("o", "9"), ks("p", "0"))));
+        rows.add(new Row(
+                List.of(ks("a", "~"), ks("s", "!"), ks("d", "@"), ks("f", "#"), ks("g", "%")),
+                List.of(ks("g", "%"), ks("h", "\""), ks("j", "'"), ks("k", "*"), ks("l", "?"))));
+        rows.add(new Row(
+                List.of(mod("Shift", Keysym.SHIFT_L, 1.6f),
+                        ks("z", "("), ks("x", ")"), ks("c", "-"), ks("v", "_")),
+                List.of(ks("v", "_"), ks("b", "—"), ks("n", ";"), ks("m", ":"),
+                        k("Enter", Keysym.RETURN, 1.6f))));
+        rows.add(new Row(
+                List.of(mod("Ctrl", Keysym.CONTROL_L, 1.3f),
+                        mod("Alt", Keysym.ALT_L, 1.2f), ks(",", "<"),
+                        k("Space", ' ', 2.4f)),
+                List.of(k("Space", ' ', 2.4f), ks(".", ">"),
+                        // 中/英: a Shift tap toggles most remote IMEs.
+                        k("中/英", Keysym.SHIFT_L, 1.4f),
+                        rep("⌫", Keysym.BACKSPACE, 1.3f))));
         return rows;
     }
 }

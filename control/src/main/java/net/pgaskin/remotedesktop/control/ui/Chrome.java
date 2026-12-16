@@ -208,67 +208,94 @@ public final class Chrome {
         if (!mouse.visible() || mouse.windowRight() <= mouse.windowLeft()) {
             return;
         }
-        box.set(mouse.windowLeft(), mouse.windowTop(),
-                mouse.windowRight(), mouse.windowBottom());
-        panel.setColor(0x8c0b0f14);
-        c.drawRoundRect(box, cfg.dp(14), cfg.dp(14), panel);
-        marker.setColor(0x66ffffff);
-        c.drawRoundRect(box, cfg.dp(14), cfg.dp(14), marker);
-        for (FloatingMouse.Bounds b : mouse.parts()) {
-            box.set(b.left() + cfg.dp(3), b.top() + cfg.dp(3),
-                    b.right() - cfg.dp(3), b.bottom() - cfg.dp(3));
-            final boolean down = mouse.pressed(b.part());
-            switch (b.part()) {
+        final float l = mouse.windowLeft(), t = mouse.windowTop();
+        final float r = mouse.windowRight(), b = mouse.windowBottom();
+        final float w = r - l, h = b - t, cx = (l + r) / 2f;
+        // The mouse silhouette: narrow rounded top, bulging base.
+        path.reset();
+        path.moveTo(cx - w * 0.30f, t + h * 0.015f);
+        path.cubicTo(cx - w * 0.44f, t + h * 0.03f, l + w * 0.015f, t + h * 0.22f,
+                l + w * 0.01f, t + h * 0.48f);
+        path.cubicTo(l, t + h * 0.78f, l + w * 0.10f, b - h * 0.015f,
+                cx - w * 0.22f, b - h * 0.005f);
+        path.lineTo(cx + w * 0.22f, b - h * 0.005f);
+        path.cubicTo(r - w * 0.10f, b - h * 0.015f, r, t + h * 0.78f,
+                r - w * 0.01f, t + h * 0.48f);
+        path.cubicTo(r - w * 0.015f, t + h * 0.22f, cx + w * 0.44f, t + h * 0.03f,
+                cx + w * 0.30f, t + h * 0.015f);
+        path.cubicTo(cx + w * 0.14f, t - h * 0.005f, cx - w * 0.14f, t - h * 0.005f,
+                cx - w * 0.30f, t + h * 0.015f);
+        path.close();
+        panel.setColor(0x730b0f14);
+        c.drawPath(path, panel);
+        final int save = c.save();
+        c.clipPath(path);
+        for (FloatingMouse.Bounds part : mouse.parts()) {
+            final boolean down = mouse.pressed(part.part());
+            box.set(part.left(), part.top(), part.right(), part.bottom());
+            switch (part.part()) {
+                case LEFT, RIGHT -> {
+                    panel.setColor(down ? 0x99ffffff : 0x26ffffff);
+                    c.drawRect(box, panel);
+                }
+                case PAD -> {
+                    panel.setColor(down ? 0x33ffffff : 0x14ffffff);
+                    c.drawRect(box, panel);
+                }
                 case HANDLE -> {
-                    panel.setColor(down ? 0x66ffffff : 0x33ffffff);
-                    c.drawRoundRect(box, cfg.dp(8), cfg.dp(8), panel);
-                    // Grip dots: this bar drags the window.
+                    panel.setColor(down ? 0x66ffffff : 0x2affffff);
+                    c.drawRect(box, panel);
                     panel.setColor(0xaaffffff);
                     for (int i = -2; i <= 2; i++) {
-                        c.drawCircle(b.centreX() + i * cfg.dp(12), b.centreY(),
+                        c.drawCircle(cx + i * cfg.dp(12), part.centreY(),
                                 cfg.dp(2), panel);
                     }
                 }
-                case PAD -> {
-                    panel.setColor(down ? 0x40ffffff : 0x1affffff);
-                    c.drawRoundRect(box, cfg.dp(10), cfg.dp(10), panel);
-                    marker.setColor(0x40ffffff);
-                    c.drawRoundRect(box, cfg.dp(10), cfg.dp(10), marker);
-                }
-                case WHEEL -> {
-                    panel.setColor(down ? 0x66ffffff : 0x2affffff);
-                    c.drawRoundRect(box, cfg.dp(10), cfg.dp(10), panel);
-                    text.setTextSize(cfg.dp(13));
-                    text.setTextAlign(Paint.Align.CENTER);
-                    text.setColor(0xccffffff);
-                    c.drawText("⇕", b.centreX(), b.centreY() + cfg.dp(5), text);
-                    text.setTextAlign(Paint.Align.LEFT);
-                }
-                case LEFT, RIGHT -> {
-                    panel.setColor(down ? 0x99ffffff : 0x40ffffff);
-                    c.drawRoundRect(box, cfg.dp(10), cfg.dp(10), panel);
-                    text.setTextSize(cfg.dp(13));
-                    text.setTextAlign(Paint.Align.CENTER);
-                    text.setColor(0xe8f0ff);
-                    c.drawText(b.part() == FloatingMouse.Part.LEFT ? "L" : "R",
-                            b.centreX(), b.centreY() + cfg.dp(5), text);
-                    text.setTextAlign(Paint.Align.LEFT);
-                }
-                case DISMISS -> {
-                    text.setTextSize(cfg.dp(14));
-                    text.setTextAlign(Paint.Align.CENTER);
-                    text.setColor(0xe8f0ff);
-                    c.drawText("✕", b.centreX(), b.centreY() + cfg.dp(5), text);
-                    text.setTextAlign(Paint.Align.LEFT);
+                default -> {
                 }
             }
+        }
+        // Seams: between the buttons, and where buttons meet the pad.
+        final FloatingMouse.Bounds left = mouse.bounds(FloatingMouse.Part.LEFT);
+        if (left != null) {
+            panel.setColor(0x59ffffff);
+            c.drawRect(cx - cfg.dp(0.75f), t, cx + cfg.dp(0.75f), left.bottom(), panel);
+            c.drawRect(l, left.bottom() - cfg.dp(0.75f), r, left.bottom() + cfg.dp(0.75f), panel);
+        }
+        c.restoreToCount(save);
+        marker.setColor(0x8cffffff);
+        c.drawPath(path, marker);
+        // The wheel capsule, over the seam.
+        final FloatingMouse.Bounds wheel = mouse.bounds(FloatingMouse.Part.WHEEL);
+        if (wheel != null) {
+            box.set(wheel.left() + cfg.dp(3), wheel.top(), wheel.right() - cfg.dp(3),
+                    wheel.bottom());
+            panel.setColor(mouse.pressed(FloatingMouse.Part.WHEEL)
+                    ? 0xb3ffffff : 0x59ffffff);
+            c.drawRoundRect(box, box.width() / 2f, box.width() / 2f, panel);
+            marker.setColor(0x8cffffff);
+            c.drawRoundRect(box, box.width() / 2f, box.width() / 2f, marker);
+            panel.setColor(0x99000000);
+            for (int i = -1; i <= 1; i++) {
+                c.drawRect(box.left + cfg.dp(5), wheel.centreY() + i * cfg.dp(9),
+                        box.right - cfg.dp(5), wheel.centreY() + i * cfg.dp(9) + cfg.dp(1.5f),
+                        panel);
+            }
+        }
+        final FloatingMouse.Bounds dismiss = mouse.bounds(FloatingMouse.Part.DISMISS);
+        if (dismiss != null) {
+            text.setTextSize(cfg.dp(13));
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setColor(0xccffffff);
+            c.drawText("✕", dismiss.centreX(), dismiss.centreY() + cfg.dp(5), text);
+            text.setTextAlign(Paint.Align.LEFT);
         }
         marker.setColor(0x66ffffff);
     }
 
     // ---- the full keyboard ---------------------------------------------------
 
-    /** The bottom-anchored QWERTY, in surface coordinates. */
+    /** The split QWERTY, translucent, in surface coordinates. */
     public void drawFullKeyboard(Canvas c, FullKeyboard keyboard) {
         if (!keyboard.visible()) {
             return;
@@ -278,22 +305,34 @@ public final class Chrome {
                     b.right() - cfg.dp(2), b.bottom() - cfg.dp(2));
             final ExtensionKeyboard.Sticky sticky = keyboard.sticky(b.key());
             final boolean down = keyboard.pressed(b.key());
-            panel.setColor(down ? 0x66ffffff
-                    : sticky == ExtensionKeyboard.Sticky.LOCKED ? 0x55ffffff
-                    : sticky == ExtensionKeyboard.Sticky.ONESHOT ? 0x40ffffff
-                    : 0x8c151a20);
-            c.drawRoundRect(box, cfg.dp(6), cfg.dp(6), panel);
-            marker.setColor(0x40ffffff);
-            c.drawRoundRect(box, cfg.dp(6), cfg.dp(6), marker);
-            keyPaint.setColor(sticky == ExtensionKeyboard.Sticky.OFF
-                    ? 0xd9ffffff : 0xffffffff);
-            c.drawText(b.key().label(), b.centreX(), b.centreY() + cfg.dp(4.5f),
-                    keyPaint);
+            final boolean swiped = keyboard.swiped(b.key());
+            panel.setColor(down ? 0x99ffffff
+                    : sticky == ExtensionKeyboard.Sticky.LOCKED ? 0x73ffffff
+                    : sticky == ExtensionKeyboard.Sticky.ONESHOT ? 0x59ffffff
+                    : 0x59151a20);
+            c.drawRoundRect(box, cfg.dp(8), cfg.dp(8), panel);
+            marker.setColor(0x33ffffff);
+            c.drawRoundRect(box, cfg.dp(8), cfg.dp(8), marker);
+            // Swipe-up character, small at the top of the key; it lights up
+            // once the finger has armed it.
+            if (b.swipeLabel() != null) {
+                text.setTextSize(cfg.dp(10));
+                text.setTextAlign(Paint.Align.CENTER);
+                text.setColor(swiped ? 0xffffffff : 0x99ffffff);
+                c.drawText(b.swipeLabel(), b.centreX(), b.top() + cfg.dp(14), text);
+                text.setTextAlign(Paint.Align.LEFT);
+            }
+            keyPaint.setColor(sticky == ExtensionKeyboard.Sticky.OFF && !swiped
+                    ? 0xe6ffffff : 0xffffffff);
+            final String label = b.key().label().length() == 1
+                    ? b.key().label().toUpperCase() : b.key().label();
+            c.drawText(label, b.centreX(),
+                    b.centreY() + cfg.dp(b.swipeLabel() != null ? 10f : 4.5f), keyPaint);
             if (sticky == ExtensionKeyboard.Sticky.LOCKED) {
-                final float half = keyPaint.measureText(b.key().label()) / 2;
+                final float half = keyPaint.measureText(label) / 2;
                 panel.setColor(0xffffffff);
-                c.drawRect(b.centreX() - half, b.centreY() + cfg.dp(9),
-                        b.centreX() + half, b.centreY() + cfg.dp(10.2f), panel);
+                c.drawRect(b.centreX() - half, b.centreY() + cfg.dp(14),
+                        b.centreX() + half, b.centreY() + cfg.dp(15.2f), panel);
             }
         }
         marker.setColor(0x66ffffff);

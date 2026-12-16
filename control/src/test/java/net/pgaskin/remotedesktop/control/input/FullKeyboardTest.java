@@ -105,6 +105,34 @@ public class FullKeyboardTest {
     }
 
     @Test
+    public void splitGapIsNotClaimedAndSwipeUpSendsSmallPrint() {
+        final Sink sink = new Sink();
+        final FullKeyboard k = keyboard(sink);
+        // Centre of the surface at keyboard height is the thumb gap.
+        float gapY = 0;
+        for (FullKeyboard.Bounds b : k.keys()) {
+            gapY = Math.max(gapY, b.centreY());
+        }
+        assertFalse(k.claimTouch(0, 700, gapY, 0));
+        // Swipe up off q sends 1; a plain tap still sends q.
+        final float[] q = centre(k, "q");
+        assertTrue(k.claimTouch(0, q[0], q[1], 0));
+        k.claimMoved(0, q[0], q[1] - 80, 50);
+        k.claimEnded(0, q[0], q[1] - 80, 100);
+        assertEquals("down " + (int) '1', sink.events.get(0));
+        sink.events.clear();
+        tap(k, 0, "q", 200);
+        assertEquals("down " + (int) 'q', sink.events.get(0));
+        // Swipe up off a sends ~.
+        sink.events.clear();
+        final float[] a = centre(k, "a");
+        assertTrue(k.claimTouch(0, a[0], a[1], 400));
+        k.claimMoved(0, a[0], a[1] - 80, 450);
+        k.claimEnded(0, a[0], a[1] - 80, 500);
+        assertEquals("down " + (int) '~', sink.events.get(0));
+    }
+
+    @Test
     public void aboveKeyboardIsNotClaimedAndHidingReleasesModifiers() {
         final Sink sink = new Sink();
         final FullKeyboard k = keyboard(sink);

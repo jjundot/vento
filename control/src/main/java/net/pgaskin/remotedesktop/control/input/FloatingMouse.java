@@ -4,9 +4,11 @@
 package net.pgaskin.remotedesktop.control.input;
 
 /**
- * A floating virtual mouse, after the one vivo ships: a translucent window
- * that can be dragged anywhere, holding a touchpad, left/right buttons and a
- * wheel strip. It is a {@link TouchRouter.Claim} like {@link MouseOverlay},
+ * A floating virtual mouse, after the one vivo ships: a translucent,
+ * mouse-shaped window (narrower at the top, rounded and wider at the base)
+ * that can be dragged anywhere by its bottom grip. The top is split into
+ * left/right buttons with a wheel capsule between them (slide to scroll,
+ * tap for middle click); the lower half is the touchpad. It is a {@link TouchRouter.Claim} like {@link MouseOverlay},
  * which is the whole point: a pointer landing in the window is claimed for
  * its whole life, and every pointer outside it keeps driving the desktop
  * through the gesture layer at the same time. The two are not modes.
@@ -32,9 +34,9 @@ public final class FloatingMouse implements TouchRouter.Claim {
     }
 
     public enum Part {
-        HANDLE(null),   // the drag bar across the top
-        PAD(null),      // the touchpad
-        WHEEL(null),    // the wheel strip down the right side of the pad
+        HANDLE(null),   // the drag grip across the base
+        PAD(null),      // the touchpad, the lower half
+        WHEEL(null),    // the wheel capsule between the buttons
         LEFT(Button.LEFT),
         RIGHT(Button.RIGHT),
         DISMISS(null);
@@ -104,6 +106,7 @@ public final class FloatingMouse implements TouchRouter.Claim {
 
     // Wheel: accumulated travel, one click per wheelStepPx.
     private float wheelAccum;
+    private final boolean[] ptrWheelScrolled = new boolean[TouchFrame.MAX_POINTERS];
 
     public FloatingMouse(Config cfg, MouseSink sink) {
         this.cfg = cfg;
@@ -190,36 +193,53 @@ public final class FloatingMouse implements TouchRouter.Claim {
             winW = winH = 0;
             return;
         }
-        winW = Math.min(cfg.dp(230), surfaceW * 0.72f);
-        winH = Math.min(cfg.dp(250), surfaceH * 0.62f);
+        // Mouse proportions: taller than wide, like the real thing.
+        winW = Math.min(cfg.dp(190), surfaceW * 0.72f);
+        winH = Math.min(cfg.dp(300), surfaceH * 0.68f);
         winLeft = clamp(fractionX * surfaceW, 0, Math.max(0, surfaceW - winW));
         winTop = clamp(fractionY * surfaceH, 0, Math.max(0, surfaceH - winH));
     }
 
-    /** The parts, in draw order. */
+    /** The parts, in draw order (later parts win hit-tests). */
     public java.util.List<Bounds> parts() {
         final java.util.List<Bounds> out = new java.util.ArrayList<>(6);
         if (winW <= 0) {
             return out;
         }
-        final float handleH = cfg.dp(30);
-        final float buttonH = cfg.dp(52);
-        final float wheelW = cfg.dp(44);
-        final float padTop = winTop + handleH;
-        final float padBottom = winTop + winH - buttonH;
-        out.add(new Bounds(Part.HANDLE, winLeft, winTop, winLeft + winW, padTop));
-        out.add(new Bounds(Part.PAD, winLeft, padTop,
-                winLeft + winW - wheelW, padBottom));
-        out.add(new Bounds(Part.WHEEL, winLeft + winW - wheelW, padTop,
-                winLeft + winW, padBottom));
-        out.add(new Bounds(Part.LEFT, winLeft, padBottom,
-                winLeft + winW / 2f, winTop + winH));
-        out.add(new Bounds(Part.RIGHT, winLeft + winW / 2f, padBottom,
+        final float cx = winLeft + winW / 2f;
+        final float buttonBottom = winTop + winH * 0.40f;
+        final float handleH = cfg.dp(26);
+        final float padBottom = winTop + winH - handleH;
+        final float wheelHalf = cfg.dp(17);
+        out.add(new Bounds(Part.PAD, winLeft, buttonBottom, winLeft + winW, padBottom));
+        out.add(new Bounds(Part.LEFT, winLeft, winTop, cx, buttonBottom));
+        out.add(new Bounds(Part.RIGHT, cx, winTop, winLeft + winW, buttonBottom));
+        // The wheel capsule straddles the button/pad boundary, as on a mouse.
+        out.add(new Bounds(Part.WHEEL, cx - wheelHalf, winTop + cfg.dp(30),
+                cx + wheelHalf, winTop + winH * 0.52f));
+        out.add(new Bounds(Part.HANDLE, winLeft, padBottom,
                 winLeft + winW, winTop + winH));
         final float d = cfg.dp(30);
         out.add(new Bounds(Part.DISMISS, winLeft + winW - d, winTop,
-                winLeft + winW, winTop + handleH));
+                winLeft + winW, winTop + d));
         return out;
+    }
+
+    /**
+     * Inside the mouse outline: narrower at the top, bulging at the base,
+     * corners rounded (a superellipse whose width profile grows downward).
+     * The rectangular part bounds alone would claim the corners outside the
+     * silhouette, stealing touches meant for the desktop.
+     */
+    public boolean insideShape(float x, float y) {
+        if (winW <= 0 || winH <= 0) {
+            return false;
+        }
+        final float nx = (x - (winLeft + winW / 2f)) / (winW / 2f);
+        final float ny = (y - (winTop + winH / 2f)) / (winH / 2f);
+        final float profile = 0.80f + 0.20f * (ny + 1f) / 2f;
+        final float px = Math.abs(nx) / profile;
+        return px * px * px * px + ny * ny * ny * ny <= 1.12f;
     }
 
     public Bounds bounds(Part p) {
@@ -250,9 +270,16 @@ public final class FloatingMouse implements TouchRouter.Claim {
         final float sx = x / touchScaleX, sy = y / touchScaleY;
         Part hit = null;
         for (Bounds b : parts()) {
-            if (b.contains(sx, sy)) {
-                hit = b.part(); // later parts (dismiss) win over earlier
+            if (!b.contains(sx, sy)) {
+                continue;
             }
+            // Body parts follow the silhouette; wheel/handle/dismiss are
+            // small targets of their own and keep their rectangles.
+            if ((b.part() == Part.PAD || b.part() == Part.LEFT
+                    || b.part() == Part.RIGHT) && !insideShape(sx, sy)) {
+                continue;
+            }
+            hit = b.part(); // later parts (dismiss) win over earlier
         }
         if (hit == null) {
             return false;
@@ -262,6 +289,7 @@ public final class FloatingMouse implements TouchRouter.Claim {
         ptrLastX[ptrCount] = ptrDownX[ptrCount] = sx;
         ptrLastY[ptrCount] = ptrDownY[ptrCount] = sy;
         ptrDownT[ptrCount] = t;
+        ptrWheelScrolled[ptrCount] = false;
         ptrCount++;
         if (hit.button() != null) {
             press(hit.button());
@@ -313,10 +341,12 @@ public final class FloatingMouse implements TouchRouter.Claim {
                 final float step = Math.max(1f, cfg.wheelStepPx);
                 while (wheelAccum >= step) {
                     wheelAccum -= step;
+                    ptrWheelScrolled[i] = true;
                     click(Button.WHEEL_DOWN);
                 }
                 while (wheelAccum <= -step) {
                     wheelAccum += step;
+                    ptrWheelScrolled[i] = true;
                     click(Button.WHEEL_UP);
                 }
             }
@@ -335,6 +365,7 @@ public final class FloatingMouse implements TouchRouter.Claim {
         }
         final Part part = ptrPart[i];
         final float sx = x / touchScaleX, sy = y / touchScaleY;
+        final boolean wheelScrolled = ptrWheelScrolled[i];
         final boolean tap = !padMoved && t - ptrDownT[i] <= 300
                 && Math.abs(sx - ptrDownX[i]) <= cfg.dp(10)
                 && Math.abs(sy - ptrDownY[i]) <= cfg.dp(10);
@@ -364,7 +395,13 @@ public final class FloatingMouse implements TouchRouter.Claim {
                     setVisible(false);
                 }
             }
-            case WHEEL -> wheelAccum = 0;
+            case WHEEL -> {
+                // A tap on the wheel is the middle button; a slide scrolled.
+                if (tap && !wheelScrolled) {
+                    click(Button.MIDDLE);
+                }
+                wheelAccum = 0;
+            }
         }
         changed();
     }
@@ -429,6 +466,7 @@ public final class FloatingMouse implements TouchRouter.Claim {
         ptrDownX[i] = ptrDownX[ptrCount];
         ptrDownY[i] = ptrDownY[ptrCount];
         ptrDownT[i] = ptrDownT[ptrCount];
+        ptrWheelScrolled[i] = ptrWheelScrolled[ptrCount];
     }
 
     private void changed() {

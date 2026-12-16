@@ -99,6 +99,21 @@ public class FloatingMouseTest {
     }
 
     @Test
+    public void wheelTapIsMiddleClickAndCornersAreOutsideTheSilhouette() {
+        final Sink sink = new Sink();
+        final FloatingMouse m = mouse(sink);
+        final float[] wheel = centre(m, FloatingMouse.Part.WHEEL);
+        assertTrue(m.claimTouch(0, wheel[0], wheel[1], 0));
+        m.claimEnded(0, wheel[0], wheel[1], 100);
+        assertEquals(List.of("down MIDDLE", "up MIDDLE"), sink.events);
+        // The top corners are outside the mouse outline: not claimed, so
+        // the desktop keeps those touches.
+        assertFalse(m.insideShape(m.windowLeft() + 2, m.windowTop() + 2));
+        assertFalse(m.claimTouch(1, m.windowLeft() + 2, m.windowTop() + 2, 0));
+        assertTrue(m.insideShape(wheel[0], wheel[1]));
+    }
+
+    @Test
     public void handleDragsWindowAndReportsPosition() {
         final Sink sink = new Sink();
         final FloatingMouse m = mouse(sink);

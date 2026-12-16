@@ -21,6 +21,8 @@ import android.content.Intent;
 import android.hardware.display.DisplayManager;
 import android.view.Display;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
+import android.os.PowerManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -623,8 +625,75 @@ public final class SessionActivity extends Activity
             Log.i(TAG, "background keep-alive cap reached; pausing output");
             session.backend().focus(false);
             session.onScreen(false);
+            releaseKeepAliveLocks();
         }
     };
+    /**
+     * CPU/WiFi locks held only while background keep-alive is running.
+     * The foreground service keeps the process resident, but some ROMs
+     * (vivo measured) still freeze CPU scheduling / WiFi power-save a
+     * minute or so after the screen leaves, stalling RDP heartbeat and
+     * killing the transport. PARTIAL_WAKE_LOCK + low-latency WifiLock
+     * prevent that. Held by the activity, not SessionService: only the
+     * activity knows foreground/background and the 10-minute cap, and
+     * the service is shared across sessions. Released on return
+     * (onStart / leaving PiP), at the cap, when keep-alive does not
+     * apply (lock/finishing), and onDestroy. Reference-counting off:
+     * acquire/release are paired by the held flags.
+     */
+    private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
+
+    private void acquireKeepAliveLocks() {
+        try {
+            if (wakeLock == null) {
+                final PowerManager pm = getSystemService(PowerManager.class);
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
+                            "vento:background-keepalive");
+                    wakeLock.setReferenceCounted(false);
+                }
+            }
+            if (wakeLock != null && !wakeLock.isHeld()) {
+                wakeLock.acquire();
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "wake lock refused", e);
+        }
+        try {
+            if (wifiLock == null) {
+                final WifiManager wm = (WifiManager) getApplicationContext()
+                        .getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    wifiLock = wm.createWifiLock(
+                            WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+                            "vento:background-keepalive");
+                    wifiLock.setReferenceCounted(false);
+                }
+            }
+            if (wifiLock != null && !wifiLock.isHeld()) {
+                wifiLock.acquire();
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "wifi lock refused", e);
+        }
+    }
+
+    private void releaseKeepAliveLocks() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) {
+                wifiLock.release();
+            }
+        } catch (RuntimeException ignored) {
+        }
+    }
+
     private final Runnable maybeHost = this::maybeHostOnExternalDisplay;
 
     private void scheduleMaybeHost() {
@@ -737,6 +806,7 @@ public final class SessionActivity extends Activity
             Configuration newConfig) {
         super.onPictureInPictureModeChanged(inPip, newConfig);
         if (inPip) {
+            acquireKeepAliveLocks();
             // Input belongs to whatever app is now in front: release
             // everything held at the far end, as onStop would. Pointer
             // capture ends with the window focus; syncCapture on return
@@ -747,9 +817,12 @@ public final class SessionActivity extends Activity
             if (session != null && AppSettings.releaseKeys(this)) {
                 session.backend().releaseAllKeys();
             }
-        } else if (capture != null) {
-            capture.requestFocus();
-            capture.syncCapture();
+        } else {
+            releaseKeepAliveLocks();
+            if (capture != null) {
+                capture.requestFocus();
+                capture.syncCapture();
+            }
         }
         Log.i(TAG, "picture-in-picture " + (inPip ? "entered" : "left")
                 + "; presentation " + (presentation != null));
@@ -1030,6 +1103,7 @@ public final class SessionActivity extends Activity
         super.onStart();
         started = true;
         displayHandler.removeCallbacks(backgroundPause);
+        releaseKeepAliveLocks();
         final DisplayManager dm = getSystemService(DisplayManager.class);
         if (dm != null && !displayListenerRegistered) {
             dm.registerDisplayListener(displayListener, null);
@@ -1129,7 +1203,9 @@ public final class SessionActivity extends Activity
             if (!keepAlive) {
                 session.backend().focus(false);
                 session.onScreen(false);
+                releaseKeepAliveLocks();
             } else {
+                acquireKeepAliveLocks();
                 Log.i(TAG, "stopped; output kept live ("
                         + (presentation != null ? "secondary display"
                                 : "phone background, 10 min cap") + ")");
@@ -1181,7 +1257,9 @@ public final class SessionActivity extends Activity
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        releaseKeepAliveLocks();
         displayHandler.removeCallbacks(maybeHost);
+        displayHandler.removeCallbacks(backgroundPause);
         if (displayListenerRegistered) {
             final DisplayManager dm = getSystemService(DisplayManager.class);
             if (dm != null) {
