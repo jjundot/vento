@@ -607,6 +607,21 @@ public final class SessionActivity extends Activity
      * a display still not ready reschedules itself from there.
      */
     private final Handler displayHandler = new Handler(Looper.getMainLooper());
+
+    /**
+     * Phone-screen background keep-alive cap: ten continuous minutes away
+     * is no longer a quick app switch, so pause output and arm the session
+     * timeout to save battery. Secondary display is exempt (the desktop
+     * is on the monitor, in use). Cancelled on return (onStart).
+     */
+    private final Runnable backgroundPause = () -> {
+        if (presentation == null && session != null && !session.isClosed()
+                && !started) {
+            Log.i(TAG, "background keep-alive cap reached; pausing output");
+            session.backend().focus(false);
+            session.onScreen(false);
+        }
+    };
     private final Runnable maybeHost = this::maybeHostOnExternalDisplay;
 
     private void scheduleMaybeHost() {
@@ -1014,6 +1029,7 @@ public final class SessionActivity extends Activity
     protected void onStart() {
         super.onStart();
         started = true;
+        displayHandler.removeCallbacks(backgroundPause);
         final DisplayManager dm = getSystemService(DisplayManager.class);
         if (dm != null && !displayListenerRegistered) {
             dm.registerDisplayListener(displayListener, null);
@@ -1114,8 +1130,13 @@ public final class SessionActivity extends Activity
                 session.backend().focus(false);
                 session.onScreen(false);
             } else {
-                Log.i(TAG, "stopped with desktop on monitor; output kept "
-                        + "live for secondary display");
+                Log.i(TAG, "stopped; output kept live ("
+                        + (presentation != null ? "secondary display"
+                                : "phone background, 10 min cap") + ")");
+                if (presentation == null) {
+                    displayHandler.removeCallbacks(backgroundPause);
+                    displayHandler.postDelayed(backgroundPause, 10 * 60 * 1000L);
+                }
             }
         }
         // The panel polls the connection once a second while it is open; stop
