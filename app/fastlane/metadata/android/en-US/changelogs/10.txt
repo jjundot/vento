@@ -1,0 +1,1 @@
+Floating mouse and split full keyboard, fold inner-screen sizes, background keep-alive, long-press right click.

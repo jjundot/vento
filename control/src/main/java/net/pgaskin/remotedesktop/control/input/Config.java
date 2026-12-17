@@ -41,6 +41,15 @@ public final class Config {
      */
     public long clickHoldMs = 250;
     public float flickMinDistPx = 2.0f; // between the last two positions, to glide at all
+    /**
+     * A single finger held still this long on the desktop is a right click:
+     * RIGHT goes down when it fires and up when the finger lifts, so holding
+     * and then moving is a right-drag. The original has no such gesture (a
+     * long hold there is just a slow left tap on release), so this is 0 in
+     * the faithful preset and on in the improved one. Movement past the drag
+     * threshold or a second finger before it fires cancels it.
+     */
+    public long longPressRightClickMs; // 0 disables
 
     // ---- bump scroll (edge auto-repeat during a tap-then-drag) -------------
 
@@ -346,6 +355,7 @@ public final class Config {
         moveCountLimit = o.moveCountLimit;
         tapMaxDurationMs = o.tapMaxDurationMs;
         clickHoldMs = o.clickHoldMs;
+        longPressRightClickMs = o.longPressRightClickMs;
         flickMinDistPx = o.flickMinDistPx;
         bumpScrollEnabled = o.bumpScrollEnabled;
         bumpBorderPx = o.bumpBorderPx;
@@ -460,6 +470,7 @@ public final class Config {
         c.moveCountTest = false;
         c.tapPathThresholdPx = c.dp(24);
         c.tapMaxDurationMs = 0;
+        c.longPressRightClickMs = 500;
         c.bumpStopOutsideBorder = true;
         c.accelDrainHistory = true; // still the original curve; toggle separately
         c.accelAdaptive = true;

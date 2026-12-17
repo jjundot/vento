@@ -23,6 +23,10 @@ package net.pgaskin.remotedesktop.control.input;
  *       {@code |Δseparation| / totalTravel}: above 0.7 it is a pinch, below 0.2
  *       it is a scroll wheel, in between it stays undecided and is re-tested on
  *       the next move.
+ *   <li><b>A still single finger held past
+ *       {@link Config#longPressRightClickMs} is a right click</b> (ours, not
+ *       the original's; off in the faithful preset): RIGHT goes down when it
+ *       fires and up on the lift, so hold-then-move is a right-drag.
  * </ol>
  *
  * <p>Most deviations from the original are behind {@link Config} flags; the
@@ -80,6 +84,21 @@ public final class GestureRecognizer implements TouchRouter.Listener {
 
     private Button heldButton;     // null when nothing is held
     private Runnable pendingRelease;
+
+    // --- long-press right click (improved preset only; see Config) --------
+    private boolean longPressFired; // RIGHT is down, waiting for the lift
+    private final Runnable longPressTask = this::onLongPress;
+
+    private void onLongPress() {
+        if (down != 1 || maxDown != 1 || slotMoved[0] || slotMoved[1]
+                || heldButton != null) {
+            return;
+        }
+        longPressFired = true;
+        // Moving from here is a right-drag, edge bump included.
+        bumpArmed = cfg.bumpScrollEnabled;
+        sink.mouseDown(Button.RIGHT.mask());
+    }
 
     // --- tap regions (ours; the original has a floating toolbar instead) ----
     private TapRegions regions;
@@ -255,6 +274,9 @@ public final class GestureRecognizer implements TouchRouter.Listener {
         }
 
         if (secondFinger) {
+            // A second finger means a two-finger gesture (or tap), never a
+            // long press.
+            handler.removeCallbacks(longPressTask);
             // Second finger down: arm the pinch/scroll gesture.
             setMode(Mode.NONE);
             pinchStartDist = dist(curX[0], curY[0], curX[1], curY[1]);
@@ -276,6 +298,13 @@ public final class GestureRecognizer implements TouchRouter.Listener {
             // by the mouse overlay is a drag too, and the original knows only
             // about its own 250 ms window.
             bumpArmed = cfg.bumpScrollEnabled && (resumed || externalHold);
+            // A still finger becomes a right click. Not when resuming a tap
+            // (that hold is a left-drag) and not while something outside is
+            // holding a button (that finger is the other half of a drag).
+            if (cfg.longPressRightClickMs > 0 && !resumed && !externalHold) {
+                handler.removeCallbacks(longPressTask);
+                handler.postDelayed(longPressTask, cfg.longPressRightClickMs);
+            }
             if (cfg.accelResetOnDown) {
                 accel.reset();
             }
@@ -305,6 +334,11 @@ public final class GestureRecognizer implements TouchRouter.Listener {
             slotPath[s] += dist(prevX, prevY, x, y);
             if (!slotMoved[s]) {
                 slotMoved[s] = hasMoved(s, t);
+                if (slotMoved[s]) {
+                    // It is a drag, not a long press. (After the press has
+                    // fired this is a right-drag and the task is spent.)
+                    handler.removeCallbacks(longPressTask);
+                }
             }
         }
 
@@ -379,6 +413,9 @@ public final class GestureRecognizer implements TouchRouter.Listener {
         if (heldButton != null) {
             sink.mouseUp(heldButton.mask());
             heldButton = null;
+        }
+        if (longPressFired) {
+            sink.mouseUp(Button.RIGHT.mask());
         }
         reset();
     }
@@ -526,13 +563,18 @@ public final class GestureRecognizer implements TouchRouter.Listener {
         bumpArmed = false;
         stopBumpScroll();
         accel.gestureEnded();
+        handler.removeCallbacks(longPressTask);
 
         if (heldButton != null) {
             sink.mouseUp(heldButton.mask());
             heldButton = null;
         }
 
-        if (slotMoved[0] || slotMoved[1] || cancelled) {
+        if (longPressFired) {
+            // The right click completes on the lift; no tap, no flick, and
+            // no tap-region action for the same finger.
+            sink.mouseUp(Button.RIGHT.mask());
+        } else if (slotMoved[0] || slotMoved[1] || cancelled) {
             // It was a drag: no click, but maybe a flick. Not where the motion
             // went out raw: nothing sampled it, and the samples still in there
             // are an older gesture's.
@@ -585,6 +627,8 @@ public final class GestureRecognizer implements TouchRouter.Listener {
     private void reset() {
         down = 0;
         maxDown = 0;
+        longPressFired = false;
+        handler.removeCallbacks(longPressTask);
         slotId[0] = slotId[1] = -1;
         slotMoved[0] = slotMoved[1] = false;
         slotMoves[0] = slotMoves[1] = 0;

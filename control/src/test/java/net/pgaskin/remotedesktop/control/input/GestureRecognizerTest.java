@@ -63,6 +63,45 @@ public class GestureRecognizerTest {
         assertEquals(asList(), h.buttonEvents());
     }
 
+    // ---- long-press right click (ours; the original has none) -------------
+
+    @Test
+    public void stillFingerHeldIsARightClickOnTheLift() {
+        final Harness h = Harness.improved();
+        h.down(0, 500, 500).advance(600);
+        assertEquals("RIGHT goes down when the long press fires, finger still down",
+                asList("down RIGHT"), h.buttonEvents());
+        h.up(0).advance(300);
+        assertEquals("and up on the lift, with no left tap after it",
+                asList("down RIGHT", "up RIGHT"), h.buttonEvents());
+    }
+
+    @Test
+    public void movingBeforeTheLongPressCancelsIt() {
+        final Harness h = Harness.improved();
+        h.down(0, 500, 500).move(0, 500 + FAR, 500).advance(600).up(0).advance(300);
+        assertEquals(asList(), h.buttonEvents());
+    }
+
+    @Test
+    public void secondFingerBeforeTheLongPressCancelsIt() {
+        final Harness h = Harness.improved();
+        h.down(0, 500, 500).advance(200).down(1, 700, 520).advance(600);
+        assertEquals("no long press with two fingers down",
+                asList(), h.buttonEvents());
+        h.up(1).up(0).advance(300);
+        assertEquals("the two-finger tap still right-clicks, once",
+                asList("down RIGHT", "up RIGHT"), h.buttonEvents());
+    }
+
+    @Test
+    public void faithfulPresetHasNoLongPressRightClick() {
+        final Harness h = Harness.faithful();
+        h.down(0, 500, 500).advance(600).up(0).advance(300);
+        assertEquals("a long hold is just a slow left tap, as in the original",
+                asList("down LEFT", "up LEFT"), h.buttonEvents());
+    }
+
     /**
      * Two taps inside the hold window are a double click: the pending release
      * is cancelled by the second touch-down, and the second touch-up releases

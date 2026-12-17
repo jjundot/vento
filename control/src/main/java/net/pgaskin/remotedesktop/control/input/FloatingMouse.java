@@ -271,9 +271,11 @@ public final class FloatingMouse implements TouchRouter.Claim {
             winW = winH = 0;
             return;
         }
-        // Mouse proportions: taller than wide, like the real thing.
-        winW = Math.min(cfg.dp(190), surfaceW * 0.72f);
-        winH = Math.min(cfg.dp(300), surfaceH * 0.68f);
+        // Mouse proportions: taller than wide, like the real thing. Half the
+        // size it first shipped at (190x300 dp covered too much desktop);
+        // the parts below scale with it.
+        winW = Math.min(cfg.dp(95), surfaceW * 0.36f);
+        winH = Math.min(cfg.dp(150), surfaceH * 0.34f);
         // No clamping to the surface: the body may sit off screen.
         winLeft = fractionX * surfaceW;
         winTop = fractionY * surfaceH;
@@ -287,15 +289,17 @@ public final class FloatingMouse implements TouchRouter.Claim {
         }
         final float cx = winLeft + winW / 2f;
         final float buttonBottom = winTop + winH * 0.40f;
-        final float wheelHalf = cfg.dp(17);
+        final float wheelHalf = cfg.dp(8.5f);
         out.add(new Bounds(Part.BODY, winLeft, buttonBottom,
                 winLeft + winW, winTop + winH));
         out.add(new Bounds(Part.LEFT, winLeft, winTop, cx, buttonBottom));
         out.add(new Bounds(Part.RIGHT, cx, winTop, winLeft + winW, buttonBottom));
         // The wheel capsule straddles the button/body boundary, as on a mouse.
-        out.add(new Bounds(Part.WHEEL, cx - wheelHalf, winTop + cfg.dp(30),
+        out.add(new Bounds(Part.WHEEL, cx - wheelHalf, winTop + cfg.dp(15),
                 cx + wheelHalf, winTop + winH * 0.52f));
-        final float d = cfg.dp(30);
+        // Not quite halved: a 15 dp dismiss is not a finger target, and the
+        // toolbar toggle is the other way out, not the only one.
+        final float d = cfg.dp(20);
         out.add(new Bounds(Part.DISMISS, winLeft + winW - d, winTop,
                 winLeft + winW, winTop + d));
         return out;
@@ -313,9 +317,12 @@ public final class FloatingMouse implements TouchRouter.Claim {
         }
         final float nx = (x - (winLeft + winW / 2f)) / (winW / 2f);
         final float ny = (y - (winTop + winH / 2f)) / (winH / 2f);
-        final float profile = 0.80f + 0.20f * (ny + 1f) / 2f;
+        final float profile = 0.82f + 0.18f * (ny + 1f) / 2f;
         final float px = Math.abs(nx) / profile;
-        return px * px * px * px + ny * ny * ny * ny <= 1.12f;
+        // Exponent 3, not 4: the squarer superellipse read as a rounded
+        // rectangle with corners, not as a mouse. This is the same egg the
+        // chrome draws, close enough that ink and hit-test agree.
+        return Math.pow(px, 3) + Math.pow(Math.abs(ny), 3) <= 1.18f;
     }
 
     public Bounds bounds(Part p) {
