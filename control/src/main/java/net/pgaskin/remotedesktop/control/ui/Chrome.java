@@ -606,19 +606,26 @@ public final class Chrome {
     // ---- the toolbar --------------------------------------------------------
 
     /**
-     * The column of buttons on the left edge, and the grip under it.
+     * The column of buttons on the left edge, and the grip under it; collapsed,
+     * only its handle.
      *
      * <p>Two rules the info bar does not have. <b>The hit test does not fade</b>:
      * a toolbar at a tenth is still a target at full size, which is the answer
      * to "can I press what I can barely see". And <b>a finger on it cancels the
      * fade</b>, since the widget under the finger must not be the faintest thing
-     * on the screen.
+     * on the screen. The handle does not fade at all: it is a sliver whose whole
+     * job is to be found, and the cursor passing it costs nothing like what a
+     * column over the picture costs.
      *
      * @return whether another frame is wanted (a ripple is mid-flight)
      */
     public boolean drawToolbar(Canvas c, Toolbar toolbar, int viewWidth, int viewHeight,
                                float cursorX, float cursorY) {
         if (!toolbar.visible() || toolbar.items().isEmpty()) {
+            return false;
+        }
+        if (!toolbar.expanded()) {
+            drawToolbarHandle(c, toolbar, viewWidth, viewHeight);
             return false;
         }
         final float fade = toolbar.touched() ? 1f
@@ -682,6 +689,38 @@ public final class Chrome {
             }
         }
         return animating;
+    }
+
+    /**
+     * The collapsed toolbar: a translucent rounded sliver flush with the left
+     * edge, with a chevron pointing the way the column comes out. Square
+     * corners against the edge, as the column's are ({@link #edged}).
+     */
+    private void drawToolbarHandle(Canvas c, Toolbar toolbar,
+                                   int viewWidth, int viewHeight) {
+        final Toolbar.Bounds h = toolbar.handle();
+        if (h == null) {
+            return;
+        }
+        box.set(h.left(), h.top(), h.right(), h.bottom());
+        panel.setColor(toolbar.handlePressed() ? 0x990b0f14 : 0x730b0f14);
+        edged(box, cfg.dp(6), h.left(), 0, viewWidth, viewHeight);
+        c.drawPath(path, panel);
+        marker.setColor(toolbar.handlePressed() ? 0x66ffffff : 0x40ffffff);
+        c.drawPath(path, marker);
+
+        final float cx = h.centreX(), cy = h.centreY();
+        marker.setStrokeWidth(cfg.dp(1.8f));
+        marker.setStrokeCap(Paint.Cap.ROUND);
+        marker.setStrokeJoin(Paint.Join.ROUND);
+        marker.setColor(toolbar.handlePressed() ? 0xe6ffffff : 0xb3ffffff);
+        path.rewind();
+        path.moveTo(cx - cfg.dp(2), cy - cfg.dp(5));
+        path.lineTo(cx + cfg.dp(2.5f), cy);
+        path.lineTo(cx - cfg.dp(2), cy + cfg.dp(5));
+        c.drawPath(path, marker);
+        marker.setStrokeWidth(1f);
+        marker.setColor(0x66ffffff);
     }
 
     /** {@code argb} with its alpha scaled by {@code f}. */

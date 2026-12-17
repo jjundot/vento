@@ -182,7 +182,7 @@ public final class PlaygroundView extends View
         router.addClaim(keyboard);
         // After the keyboard in the claim order, which does not matter: they
         // never overlap, the column stopping where the row begins.
-        toolbar = new Toolbar(cfg);
+        toolbar = new Toolbar(cfg, scheduler);
         toolbar.setItems(Toolbar.standard());
         router.addClaim(toolbar);
         // The physical pair, against the one desktop whose reaction to them can
@@ -204,7 +204,7 @@ public final class PlaygroundView extends View
         // Listening only now, and visible only now: a change notification draws
         // a ripple, and the thing that draws it does not exist above this line.
         toolbar.setListener(this);
-        toolbar.setVisible(true);   // as the regions are; the two never meet
+        toolbar.setVisible(true);   // collapsed to its handle, as a session starts
         subtleHaptics = canTick(ctx);
         setFocusable(true);
         // The IME will not open against a view that cannot take focus by touch.
@@ -630,9 +630,16 @@ public final class PlaygroundView extends View
 
     private void applyGestureExclusion() {
         exclusions.clear();
-        if (toolbar.visible()) {
+        if (toolbar.visible() && toolbar.expanded()) {
             exclusion.set((int) toolbar.left(), (int) toolbar.top(),
-                    (int) toolbar.right(), (int) toolbar.bottom());
+                    (int) Math.ceil(toolbar.right()),
+                    (int) Math.ceil(toolbar.bottom()));
+            exclusions.add(exclusion);
+        } else if (toolbar.visible() && toolbar.handle() != null) {
+            // Collapsed, only the handle is taken back from the back gesture.
+            final Toolbar.Bounds handle = toolbar.handle();
+            exclusion.set((int) handle.left(), (int) handle.top(),
+                    (int) Math.ceil(handle.right()), (int) Math.ceil(handle.bottom()));
             exclusions.add(exclusion);
         }
         setSystemGestureExclusionRects(exclusions);

@@ -21,6 +21,15 @@ import java.util.Set;
  * <p>This class is the <em>model</em> and draws nothing: the view asks for
  * {@link #items()} and {@link #grip()} and paints them.
  *
+ * <p><b>It starts collapsed</b> to a small handle on the left edge, centred on
+ * where the column would sit ({@link #handle()}): {@link #visible()} is whether
+ * the toolbar exists at all, {@link #expanded()} whether the column is out.
+ * A tap on the handle expands it, and it collapses again after
+ * {@link Config#toolbarAutoHideMs} with nothing touching it, so the column is
+ * a thing summoned rather than a thing permanently over the picture. While
+ * collapsed only the handle claims a pointer; everything the column would
+ * have covered belongs to the desktop again.
+ *
  * <p><b>It does not inset the desktop.</b> The picture runs underneath and the
  * pointer can reach the pixels behind it, which is the floating info bar's
  * bargain and the reason a drawer is expected to fade it as the pointer nears.
@@ -76,16 +85,19 @@ public final class Toolbar implements TouchRouter.Claim {
     }
 
     private final Config cfg;
+    private final Scheduler scheduler;
     private Listener listener;
 
     private List<Item> defs = List.of();
     private final List<Bounds> items = new ArrayList<>();
     private final Set<String> active = new LinkedHashSet<>();
     private Bounds grip;
+    private Bounds handle;
 
     private int viewW, viewH;
     private float insetLeft, insetTop, insetBottom;
     private boolean visible;
+    private boolean expanded;
 
     /** Where the column sits in the band it may occupy, 0 at the top. */
     private float fraction = 0.35f;
@@ -95,21 +107,36 @@ public final class Toolbar implements TouchRouter.Claim {
     private int activeId = NONE;
     private Item activeItem;
     private boolean dragging;
+    private boolean pressingHandle;
     private float pressY, pressTop;
     private long spare;         // extra fingers: claimed so they cannot reach the pad, then ignored
 
-    public Toolbar(Config cfg) {
+    /**
+     * Collapses an expanded column nobody is touching. Armed by every touch on
+     * the column (and by expanding), so the delay runs from the last activity
+     * rather than from when it came out; a finger still down when it fires
+     * keeps the column, and its release re-arms it.
+     */
+    private final Runnable autoHide = () -> {
+        if (expanded && visible && !touched()) {
+            setExpanded(false);
+        }
+    };
+
+    public Toolbar(Config cfg, Scheduler scheduler) {
         this.cfg = cfg;
+        this.scheduler = scheduler;
     }
 
     /**
-     * The four the tap regions already declare, plus the floating mouse and
-     * full keyboard, in the order a column of them
-     * reads; what each one does is up to the host.
+     * Information, keyboard and mouse from the tap regions, plus the floating
+     * mouse and full keyboard, in the order a column of them reads; what each
+     * one does is up to the host. Deliberately no disconnect: ending the
+     * session is the host's back gesture, panel and tap region, not a button
+     * a mis-aimed tap on this column can reach.
      */
     public static List<Item> standard() {
         return List.of(
-                new Item(TapRegions.DISCONNECT, "disconnect"),
                 new Item(TapRegions.INFORMATION, "info"),
                 new Item(TapRegions.KEYBOARD, "keyboard"),
                 new Item(TapRegions.MOUSE, "mouse"),
@@ -123,7 +150,7 @@ public final class Toolbar implements TouchRouter.Claim {
 
     /**
      * Which buttons there are. A shorter list is how a session that cannot do
-     * something offers three buttons rather than four greyed ones.
+     * something offers fewer buttons rather than greyed ones.
      */
     public void setItems(List<Item> defs) {
         if (this.defs.equals(defs)) {
@@ -166,15 +193,57 @@ public final class Toolbar implements TouchRouter.Claim {
         return visible;
     }
 
+    /**
+     * Whether the toolbar exists at all. Showing it always starts collapsed
+     * to the handle, and hiding it collapses it too, so the column is never
+     * simply <em>there</em> when a session or a surface appears.
+     */
     public void setVisible(boolean v) {
         if (visible == v) {
             return;
         }
         visible = v;
-        if (!visible) {
+        expanded = false;
+        scheduler.removeCallbacks(autoHide);
+        release();
+        changed();
+    }
+
+    /** Whether the column is out, rather than collapsed to its handle. */
+    public boolean expanded() {
+        return expanded;
+    }
+
+    /**
+     * Expand or collapse the column. Expanding counts as activity, so the
+     * auto-hide delay runs from here; collapsing lets go of any pointer on it.
+     * A host calls this to start a surface collapsed (a move to an external
+     * display, say) — the handle's own tap is the usual way out.
+     */
+    public void setExpanded(boolean e) {
+        if (expanded == e) {
+            if (e) {
+                noteActivity();
+            }
+            return;
+        }
+        expanded = e;
+        if (expanded) {
+            noteActivity();
+        } else {
+            scheduler.removeCallbacks(autoHide);
             release();
         }
         changed();
+    }
+
+    /** Something touched the column: the auto-hide delay starts over. */
+    private void noteActivity() {
+        if (!expanded || !visible) {
+            return;
+        }
+        scheduler.removeCallbacks(autoHide);
+        scheduler.postDelayed(autoHide, cfg.toolbarAutoHideMs);
     }
 
     /**
@@ -210,9 +279,24 @@ public final class Toolbar implements TouchRouter.Claim {
         return items;
     }
 
-    /** The handle under the buttons, away from the one with no undo. */
+    /** The grip under the buttons, for dragging the column up and down. */
     public Bounds grip() {
         return grip;
+    }
+
+    /**
+     * The collapsed toolbar: a sliver on the left edge centred on the column,
+     * or null while there is nothing to collapse to (no size, no items). Laid
+     * out whether expanded or not, so a host can hand its box to the system
+     * gesture exclusion exactly while it is the only thing on screen.
+     */
+    public Bounds handle() {
+        return handle;
+    }
+
+    /** A finger is on the handle right now, for drawing it pressed. */
+    public boolean handlePressed() {
+        return pressingHandle;
     }
 
     /** The item under a finger right now, for drawing it pressed. */
@@ -260,6 +344,7 @@ public final class Toolbar implements TouchRouter.Claim {
     private void layout() {
         items.clear();
         grip = null;
+        handle = null;
         if (viewW <= 0 || viewH <= 0 || defs.isEmpty()) {
             return;
         }
@@ -270,22 +355,53 @@ public final class Toolbar implements TouchRouter.Claim {
             y += cfg.toolbarButtonPx;
         }
         grip = new Bounds(null, l, y, r, y + cfg.toolbarGripPx);
+        // Centred on the column it summons, so expanding grows around the
+        // finger that asked; clamped into the band the column itself keeps
+        // clear of, for a short list dragged to either end.
+        final float handleH = cfg.toolbarHandleHeightPx;
+        final float centreY = top() + height() / 2.0f;
+        final float handleTop = clamp(centreY - handleH / 2.0f, insetTop,
+                Math.max(insetTop, viewH - insetBottom - handleH));
+        handle = new Bounds(null, l, handleTop,
+                l + cfg.toolbarHandleWidthPx, handleTop + handleH);
     }
 
     // ---- TouchRouter.Claim -------------------------------------------------
 
     @Override
     public boolean claimTouch(int id, float x, float y, long t) {
-        if (!visible || defs.isEmpty()
-                || x < left() || x >= right() || y < top() || y >= bottom()) {
+        if (!visible || defs.isEmpty()) {
+            return false;
+        }
+        if (!expanded) {
+            // Collapsed, the handle is the whole widget: a touch anywhere the
+            // column would have covered is the desktop's, unclaimed.
+            if (handle == null || !handle.contains(x, y)) {
+                return false;
+            }
+            if (activeId != NONE) {
+                spare |= bit(id);
+                return true;
+            }
+            activeId = id;
+            activeItem = null;
+            dragging = false;
+            pressingHandle = true;
+            pressY = y;
+            changed();
+            return true;
+        }
+        if (x < left() || x >= right() || y < top() || y >= bottom()) {
             return false;
         }
         if (activeId != NONE) {
             // A second finger on the column: claimed so it cannot reach the
             // touchpad behind it, and then ignored.
             spare |= bit(id);
+            noteActivity();
             return true;
         }
+        noteActivity();
         activeId = id;
         activeItem = itemAt(x, y);
         // The grip is a hint rather than a requirement (a pointer that lands on
@@ -301,9 +417,11 @@ public final class Toolbar implements TouchRouter.Claim {
 
     @Override
     public void claimMoved(int id, float x, float y, long t) {
-        if (id != activeId) {
+        if (id != activeId || pressingHandle) {
+            // The handle is a tap, not a drag: where the finger lifts decides.
             return;
         }
+        noteActivity();
         if (!dragging && Math.abs(y - pressY) > cfg.toolbarDragSlopPx) {
             dragging = true;
             activeItem = null;  // it is a drag now, and the button does not fire
@@ -328,10 +446,24 @@ public final class Toolbar implements TouchRouter.Claim {
         }
         final Item item = activeItem;
         final boolean wasDragging = dragging;
+        final boolean wasHandle = pressingHandle;
         activeId = NONE;
         activeItem = null;
         dragging = false;
+        pressingHandle = false;
 
+        if (wasHandle) {
+            // A tap on the handle summons the column, on the same
+            // lift-where-you-landed rule as a button: sliding off it is how
+            // the summon is abandoned.
+            if (handle != null && handle.contains(x, y)) {
+                setExpanded(true);
+            } else {
+                changed();
+            }
+            return;
+        }
+        noteActivity();
         if (wasDragging) {
             if (listener != null) {
                 listener.toolbarMoved(fraction);
@@ -355,6 +487,7 @@ public final class Toolbar implements TouchRouter.Claim {
         activeId = NONE;
         activeItem = null;
         dragging = false;
+        pressingHandle = false;
         spare = 0;
     }
 

@@ -253,16 +253,18 @@ public final class Harness implements ZoomSink, CursorController.PointerSink, Mo
     }
 
     /**
-     * Add the toolbar, visible, with the four standard items. Its actions are
-     * logged to {@link #toolbarTaps} as {@code toolbar disconnect}, and a drag
-     * that ends as {@code toolbar moved 0.42}.
+     * Add the toolbar, visible but collapsed to its handle as a session starts
+     * it, with the standard items. Its actions are logged to
+     * {@link #toolbarTaps} as {@code toolbar information}, and a drag that ends
+     * as {@code toolbar moved 0.42}. The auto-hide timer runs on this harness's
+     * virtual clock, so {@link #advance} collapses it.
      */
     public Harness withToolbar() {
         return withToolbar(Toolbar.standard());
     }
 
     public Harness withToolbar(List<Toolbar.Item> items) {
-        toolbar = new Toolbar(cfg);
+        toolbar = new Toolbar(cfg, clock);
         toolbar.setItems(items);
         toolbar.setListener(new Toolbar.Listener() {
             @Override

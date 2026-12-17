@@ -236,6 +236,11 @@ public final class Config {
     public float toolbarButtonPx;
     public float toolbarGripPx;
     public float toolbarDragSlopPx;   // movement that turns a button press into a drag
+    /** The collapsed toolbar's handle on the left edge: a sliver, not a button. */
+    public float toolbarHandleWidthPx;
+    public float toolbarHandleHeightPx;
+    /** How long an expanded toolbar stays up with nothing touching it. */
+    public long toolbarAutoHideMs = 4000;
 
     // ---- momentum ----------------------------------------------------------
 
@@ -338,6 +343,8 @@ public final class Config {
         this.toolbarButtonPx = dp(44);
         this.toolbarGripPx = dp(24);
         this.toolbarDragSlopPx = dp(8);
+        this.toolbarHandleWidthPx = dp(12);
+        this.toolbarHandleHeightPx = dp(64);
         this.keyboardFlingMinPx = dp(0.3f);
         this.keyboardFlingStopPx = dp(0.02f);
     }
@@ -405,6 +412,9 @@ public final class Config {
         toolbarButtonPx = o.toolbarButtonPx;
         toolbarGripPx = o.toolbarGripPx;
         toolbarDragSlopPx = o.toolbarDragSlopPx;
+        toolbarHandleWidthPx = o.toolbarHandleWidthPx;
+        toolbarHandleHeightPx = o.toolbarHandleHeightPx;
+        toolbarAutoHideMs = o.toolbarAutoHideMs;
         keyboardFlingTickMs = o.keyboardFlingTickMs;
         keyboardFlingDecay = o.keyboardFlingDecay;
         keyboardFlingMinPx = o.keyboardFlingMinPx;

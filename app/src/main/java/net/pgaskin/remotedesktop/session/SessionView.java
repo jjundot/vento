@@ -298,11 +298,11 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         floatingMouse.setPosition(floatingPos[0], floatingPos[1]);
         fullKeyboard.setListener(this);
         keyboard.setListener(this);
-        toolbar = new Toolbar(cfg);
+        toolbar = new Toolbar(cfg, scheduler);
         toolbar.setItems(Toolbar.standard());
         toolbar.setPosition(AppSettings.toolbarPosition(ctx));
-        // Claim order is priority: the toolbar first (it is the way out of
-        // every other widget), then the floating window and full keyboard
+        // Claim order is priority: the toolbar first (collapsed, only its
+        // handle claims; expanded, the column), then the floating window and full keyboard
         // (they float over the desktop), then the overlay and extension row.
         // A pointer none of them claims reaches the gesture layer, which is
         // how direct touch and the floating mouse work at the same time.
@@ -716,6 +716,11 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
             if (imm != null) {
                 imm.restartInput(this);
             }
+            // A new surface starts with the toolbar collapsed to its handle:
+            // on an external display the column would sit over a full-screen
+            // desktop nobody summoned it onto, and back on the phone it is
+            // the same fresh start.
+            toolbar.setExpanded(false);
             syncToolbarState();
             applyInsets();
         }
@@ -1587,13 +1592,21 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      * not prevent it: the platform decides before this view gets the events. So
      * the toolbar's box is excluded from system gestures, and updated every time
      * it moves, which is why this runs on the change notification rather than
-     * on layout.
+     * on layout. Collapsed, the box is the handle alone: excluding the whole
+     * column's strip would keep taking the back gesture away from desktop the
+     * toolbar is not covering.
      */
     private void applyGestureExclusion() {
         exclusions.clear();
-        if (toolbar.visible()) {
+        if (toolbar.visible() && toolbar.expanded()) {
             exclusion.set((int) toolbar.left(), (int) toolbar.top(),
-                    (int) toolbar.right(), (int) toolbar.bottom());
+                    (int) Math.ceil(toolbar.right()),
+                    (int) Math.ceil(toolbar.bottom()));
+            exclusions.add(exclusion);
+        } else if (toolbar.visible() && toolbar.handle() != null) {
+            final Toolbar.Bounds handle = toolbar.handle();
+            exclusion.set((int) handle.left(), (int) handle.top(),
+                    (int) Math.ceil(handle.right()), (int) Math.ceil(handle.bottom()));
             exclusions.add(exclusion);
         }
         setSystemGestureExclusionRects(exclusions);
@@ -1603,6 +1616,9 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      * Apply the controls preference (toolbar, tap regions, or both), and the
      * toolbar's state for the two toggles. Applied to a running session, since
      * the choice is made in the first-frame dialog with the session underneath.
+     * Showing the toolbar starts it collapsed to its handle (see
+     * {@link Toolbar#setVisible}); re-applying while it is already shown does
+     * not collapse a column in use.
      */
     public void applyControls() {
         final Context ctx = getContext();
@@ -1613,8 +1629,8 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
     }
 
     /**
-     * A view-only session gets a shorter toolbar rather than two disabled
-     * buttons, since the keyboard and the mouse overlay are not available. The
+     * A view-only session gets a shorter toolbar rather than disabled buttons:
+     * information alone, since nothing that types or clicks is available. The
      * keyboard and mouse buttons show whether their widget is visible, as the
      * info bar shows an armed modifier.
      */
@@ -1622,21 +1638,16 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         if (toolbar == null) {
             return; // still constructing; the toolbar syncs when it exists
         }
-        // On an external display the keyboard button goes too (no phone
-        // IME there); disconnect, information and the mouse overlay stay.
-        // On an external display the IME keyboard button goes (no phone
-        // IME there), but the floating mouse and full keyboard stay: they
-        // are drawn on the phone and are how a monitor session is driven
-        // by touch.
-        toolbar.setItems(backend.viewOnly()
-                ? List.of(Toolbar.standard().get(0), Toolbar.standard().get(1))
-                : externalW > 0
-                        ? List.of(Toolbar.standard().get(0),
-                                Toolbar.standard().get(1),
-                                Toolbar.standard().get(3),
-                                Toolbar.standard().get(4),
-                                Toolbar.standard().get(5))
-                        : Toolbar.standard());
+        // Filtered by name rather than picked by index, so the standard list
+        // can change without this silently offering the wrong buttons. On an
+        // external display the IME keyboard button goes (no phone IME there),
+        // but the floating mouse and full keyboard stay: they are drawn on
+        // the phone and are how a monitor session is driven by touch.
+        toolbar.setItems(Toolbar.standard().stream()
+                .filter(item -> backend.viewOnly()
+                        ? TapRegions.INFORMATION.equals(item.name())
+                        : externalW <= 0 || !TapRegions.KEYBOARD.equals(item.name()))
+                .toList());
         toolbar.setActive(TapRegions.MOUSE, overlay.visible());
         toolbar.setActive(TapRegions.KEYBOARD, keyboard.visible());
         toolbar.setActive(TapRegions.FLOATING_MOUSE, floatingMouse.visible());

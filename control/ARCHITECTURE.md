@@ -1227,8 +1227,18 @@ by either. It is not a reversal of §3.5 but the second answer to the question
 §3.5 left open: the bands work and there is nothing to look at. The two are
 compatible by construction — the regions classify a *tap* inside the gesture
 layer, this claims pointers before the gesture layer sees them — so nothing
-arbitrates between them, and both hand the host the same four names, which is
+arbitrates between them, and both hand the host the same names, which is
 what stops them drifting apart in what they do.
+
+**It starts collapsed** to a 12×64 dp handle on the left edge, centred on the
+column: `visible` is whether the toolbar exists, `expanded` whether the column
+is out. A tap on the handle expands it; four seconds with nothing touching it
+collapses it again (the delay runs from the last touch, and never fires from
+under a finger). Collapsed, only the handle claims a pointer and only the
+handle's box is excluded from the system back gesture — the strip the column
+would cover is desktop again. There is **no disconnect button**: ending the
+session is the host's back gesture, panel and tap region, not a mis-aimed tap
+on this column.
 
 **Nothing on it that the regions lack**, and the reverse: a person may have
 either one alone, so a button only the toolbar has is a thing the other half
@@ -1250,8 +1260,7 @@ exactly that, so the button size comes from the limit rather than from Material'
 to be re-set as the column moves. A shorter item list is shorter and claims less:
 a view-only session offers three buttons rather than four greyed ones.
 
-**The grip is at the bottom**, away from the button with no undo: a mis-aimed
-drag next to *disconnect* is a mis-aimed tap next to it. It is a hint rather
+**The grip is at the bottom**, under the buttons. It is a hint rather
 than a requirement — a pointer that lands on a button and travels more than
 8 dp drags too, and abandons the press — and buttons fire on release, on the
 item they started on, which is the extension row's rule.
