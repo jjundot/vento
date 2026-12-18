@@ -993,16 +993,6 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         switch (ev.getKeyCode()) {
             case KeyEvent.KEYCODE_BACK -> button = MotionEvent.BUTTON_BACK;
             case KeyEvent.KEYCODE_FORWARD -> button = MotionEvent.BUTTON_FORWARD;
-            case TapRegions.SWITCH_WINDOW -> {
-                if (backend.viewOnly()) {
-                    return false;
-                }
-                // Win+Tab: Windows task view tiles every window to pick from.
-                keyDown(Keysym.SUPER_L, KeySink.ID_TOOLBAR);
-                keyDown(Keysym.TAB, KeySink.ID_TOOLBAR + 1);
-                keyUp(KeySink.ID_TOOLBAR + 1);
-                keyUp(KeySink.ID_TOOLBAR);
-            }
             default -> {
                 return false;
             }
@@ -1570,6 +1560,16 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
                     softInput.setKeyboardVisible(false);
                 }
                 fullKeyboard.toggle();
+            }
+            case TapRegions.SWITCH_WINDOW -> {
+                if (backend.viewOnly()) {
+                    return false;
+                }
+                // Win+Tab: Windows task view tiles every window to pick from.
+                keyDown(Keysym.SUPER_L, KeySink.ID_TOOLBAR);
+                keyDown(Keysym.TAB, KeySink.ID_TOOLBAR + 1);
+                keyUp(KeySink.ID_TOOLBAR + 1);
+                keyUp(KeySink.ID_TOOLBAR);
             }
             default -> {
                 return false;
