@@ -16,9 +16,9 @@ import org.junit.Test;
 import java.util.List;
 
 /**
- * The toolbar: five buttons and a grip on the left edge of the harness's
+ * The toolbar: six buttons and a grip on the left edge of the harness's
  * 2400×1080 view at density 2.625, so a button is 115.5 px (44 dp) square, the
- * grip is 63 px (24 dp), and the whole column is 244 dp. It starts collapsed
+ * grip is 63 px (24 dp), and the whole column is 288 dp. It starts collapsed
  * to a 12×64 dp handle, so most tests expand it first ({@link #bar()}); the
  * collapsed ones use {@link #collapsed()}.
  */
@@ -45,13 +45,13 @@ public class ToolbarTest {
     // ---- the buttons -------------------------------------------------------
 
     @Test
-    public void theColumnIsFiveButtonsAndAGripOnTheLeftEdge() {
+    public void theColumnIsSixButtonsAndAGripOnTheLeftEdge() {
         final Harness h = bar();
-        assertEquals(5, h.toolbar.items().size());
+        assertEquals(6, h.toolbar.items().size());
         assertEquals(0f, h.toolbar.left(), 0.01f);
         assertEquals(h.cfg.dp(44), h.toolbar.right(), 0.01f);
-        assertEquals(h.cfg.dp(244), h.toolbar.bottom() - h.toolbar.top(), 0.01f);
-        for (int i = 0; i < 5; i++) {
+        assertEquals(h.cfg.dp(288), h.toolbar.bottom() - h.toolbar.top(), 0.01f);
+        for (int i = 0; i < 6; i++) {
             final Toolbar.Bounds b = h.toolbar.items().get(i);
             assertEquals(h.cfg.dp(44), b.height(), 0.01f);
             assertEquals(h.cfg.dp(44), b.width(), 0.01f);
@@ -59,7 +59,7 @@ public class ToolbarTest {
         final Toolbar.Bounds grip = h.toolbar.grip();
         assertNotNull(grip);
         assertEquals("the grip is under the buttons",
-                h.toolbar.items().get(4).bottom(), grip.top(), 0.01f);
+                h.toolbar.items().get(5).bottom(), grip.top(), 0.01f);
     }
 
     /**
@@ -70,7 +70,8 @@ public class ToolbarTest {
     public void theStandardColumnHasNoDisconnect() {
         assertEquals(
                 List.of(TapRegions.INFORMATION, TapRegions.KEYBOARD, TapRegions.MOUSE,
-                        TapRegions.FLOATING_MOUSE, TapRegions.FULL_KEYBOARD),
+                        TapRegions.FLOATING_MOUSE, TapRegions.FULL_KEYBOARD,
+                        TapRegions.SWITCH_WINDOW),
                 Toolbar.standard().stream().map(Toolbar.Item::name).toList());
     }
 
@@ -211,7 +212,7 @@ public class ToolbarTest {
     @Test
     public void theKeyboardTakesTheBottomOfTheBand() {
         final Harness h = bar();
-        // 100 dp, not 200: five buttons and a grip are 244 dp, and the band
+        // 100 dp, not 200: six buttons and a grip are 244 dp, and the band
         // left by a 200 dp keyboard on this 1080 px view is shorter than the
         // column, which then clamps to the top instead of the band's bottom.
         final float keyboard = h.cfg.dp(100);
@@ -245,7 +246,7 @@ public class ToolbarTest {
 
     /**
      * A shorter list is how a view-only session offers information alone rather
-     * than greyed buttons, and a single item checks that nothing assumes five.
+     * than greyed buttons, and a single item checks that nothing assumes six.
      */
     @Test
     public void aListOfOneWorks() {

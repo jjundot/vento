@@ -141,7 +141,8 @@ public final class Toolbar implements TouchRouter.Claim {
                 new Item(TapRegions.KEYBOARD, "keyboard"),
                 new Item(TapRegions.MOUSE, "mouse"),
                 new Item(TapRegions.FLOATING_MOUSE, "floating_mouse"),
-                new Item(TapRegions.FULL_KEYBOARD, "full_keyboard"));
+                new Item(TapRegions.FULL_KEYBOARD, "full_keyboard"),
+                new Item(TapRegions.SWITCH_WINDOW, "switch_window"));
     }
 
     public void setListener(Listener l) {

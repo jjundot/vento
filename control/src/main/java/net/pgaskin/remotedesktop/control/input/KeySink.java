@@ -54,6 +54,9 @@ public interface KeySink {
     /** {@link FullKeyboard}, plus the key's index in its layout. */
     int ID_FULL_KEYBOARD = 0x0004_0000;
 
+    /** Toolbar actions that send a key chord (Win+Tab), plus the key index. */
+    int ID_TOOLBAR = 0x0005_0000;
+
     void keyDown(int keysym, int keyId);
 
     void keyUp(int keyId);

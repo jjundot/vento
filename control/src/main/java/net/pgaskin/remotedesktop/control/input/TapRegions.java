@@ -49,6 +49,8 @@ public final class TapRegions {
     public static final String FLOATING_MOUSE = "floatingMouse";
     /** Toolbar-only: the built-in full keyboard. */
     public static final String FULL_KEYBOARD = "fullKeyboard";
+    /** Toolbar-only: switch window (Win+Tab task view). */
+    public static final String SWITCH_WINDOW = "switchWindow";
 
     private final List<Region> regions;
 

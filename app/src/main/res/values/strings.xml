@@ -247,7 +247,7 @@
     <string name="session_disconnect_confirm">Disconnect?</string>
     <string name="session_new_window">New window</string>
     <string name="hints_title">Controls</string>
-    <string name="hints_message">Choose how to reach disconnect, connection info, the keyboard and the mouse. The rest of the screen controls the desktop.</string>
+    <string name="hints_message">Tap the edge handle for connection info, the keyboard and the mouse; swipe back to disconnect. The rest of the screen controls the desktop.</string>
     <string name="hints_dismiss">Do not ask again</string>
     <string name="hints_region_disconnect">Disconnect</string>
     <string name="hints_region_information">Connection info</string>

@@ -66,6 +66,7 @@ final class KeyIcons {
     static final String GRIP = "grip";
     static final String FLOATING_MOUSE = "floating_mouse";
     static final String FULL_KEYBOARD = "full_keyboard";
+    static final String SWITCH_WINDOW = "switch_window";
 
     private static final Map<String, Icon> CACHE = new HashMap<>();
 
@@ -107,6 +108,7 @@ final class KeyIcons {
             case GRIP -> new Icon(grip(), 0.09f);
             case FLOATING_MOUSE -> new Icon(floatingMouse(), 0.09f);
             case FULL_KEYBOARD -> new Icon(fullKeyboard(), 0.09f);
+            case SWITCH_WINDOW -> new Icon(switchWindow(), 0.09f);
             default -> null;
         };
     }
@@ -333,6 +335,18 @@ final class KeyIcons {
         for (float x = 0.14f; x < 0.82f; x += 0.18f) {
             p.addRect(x, 0.30f, x + 0.10f, 0.38f, Path.Direction.CW);
         }
+        return p;
+    }
+
+    /** Two overlapping windows: the task view that tiles them all. */
+    private static Path switchWindow() {
+        final Path p = new Path();
+        p.addRoundRect(new RectF(0.08f, 0.08f, 0.68f, 0.68f), 0.08f, 0.08f, Path.Direction.CW);
+        p.moveTo(0.08f, 0.26f);
+        p.lineTo(0.68f, 0.26f);
+        p.addRoundRect(new RectF(0.32f, 0.32f, 0.92f, 0.92f), 0.08f, 0.08f, Path.Direction.CW);
+        p.moveTo(0.32f, 0.50f);
+        p.lineTo(0.92f, 0.50f);
         return p;
     }
 
