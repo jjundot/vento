@@ -42,6 +42,9 @@ public final class Viewport {
 
     private float scale = 1.0f;
     private float originX, originY;
+    private float pointerOffsetX, pointerOffsetY;
+    private float pointerMinX, pointerMinY, pointerMaxX, pointerMaxY;
+    private float pointerRight, pointerBottom, pointerWidth, pointerHeight;
     private float focusX, focusY; // scale focus, in desktop coords
 
     // The zoom-button ladder, ascending, and its cursor.
@@ -190,27 +193,27 @@ public final class Viewport {
     }
 
     public float originX() {
-        return originX;
+        return originX + pointerOffsetX;
     }
 
     public float originY() {
-        return originY;
+        return originY + pointerOffsetY;
     }
 
     public float toScreenX(float dx) {
-        return dx * scale + originX;
+        return dx * scale + originX();
     }
 
     public float toScreenY(float dy) {
-        return dy * scale + originY;
+        return dy * scale + originY();
     }
 
     public float toDesktopX(float sx) {
-        return (sx - originX) / scale;
+        return (sx - originX()) / scale;
     }
 
     public float toDesktopY(float sy) {
-        return (sy - originY) / scale;
+        return (sy - originY()) / scale;
     }
 
     public void setFocus(float dx, float dy) {
@@ -274,6 +277,13 @@ public final class Viewport {
         centreOn(focusX, focusY, snapScale(s));
     }
 
+    /** Keep the desktop pixel under the old midpoint under the new midpoint. */
+    public void transform(float oldX, float oldY, float x, float y, float factor) {
+        final float nextScale = clamp(scale * factor, minScale(), Math.max(maxScale(), minScale()));
+        centreOn(toDesktopX(oldX) + (centreScreenX() + pointerOffsetX - x) / nextScale,
+                toDesktopY(oldY) + (centreScreenY() + pointerOffsetY - y) / nextScale, nextScale);
+    }
+
     public void centreOn(float dx, float dy) {
         centreOn(dx, dy, scale);
     }
@@ -297,8 +307,8 @@ public final class Viewport {
         originY = clampAxis(oy, insetT, ch, dh, (viewH - dh) / 2.0f, marginT, marginB);
 
         // The original stores the viewport centre back as the scale focus.
-        focusX = toDesktopX(centreScreenX());
-        focusY = toDesktopY(centreScreenY());
+        focusX = (centreScreenX() - originX) / scale;
+        focusY = (centreScreenY() - originY) / scale;
 
         if (scaleChanged) {
             selectNearestLadderEntry(s);
@@ -360,6 +370,164 @@ public final class Viewport {
      */
     public void panBy(float screenDx, float screenDy) {
         centreOn(focusX - screenDx / scale, focusY - screenDy / scale);
+    }
+
+    /** Bring the desktop's bottom edge above the lower inset without changing its scale. */
+    public void revealDesktopBottom() {
+        final float overflow = originY + fbH * scale - (insetT + contentHeight());
+        if (overflow > 0) {
+            centreOn(focusX, focusY + overflow / scale);
+        }
+    }
+
+    /** Start the floating mouse on the right of the visible desktop. */
+    public float initialPointerX(float left, float right, float width) {
+        return initialPointerCoordinate(left, right, width, originX(), fbW, 0.80f);
+    }
+
+    /** Start the floating mouse below the centre of the visible desktop. */
+    public float initialPointerY(float top, float bottom, float height) {
+        return initialPointerCoordinate(top, bottom, height, originY(), fbH, 0.68f);
+    }
+
+    private float initialPointerCoordinate(float low, float high, float size, float origin,
+                                           int extent, float fraction) {
+        final float min = Math.max(low, origin);
+        final float max = Math.min(high - size, origin + (extent - 1) * scale);
+        final float withinDesktop = Math.min(max, origin + extent * scale - size);
+        final float target = min + fraction * Math.max(0, withinDesktop - min);
+        return clamp((Math.min(target, max) - origin) / scale, 0, extent - 1);
+    }
+
+    /** Keep the pointer and its attached controls visible at the current scale. */
+    public void reservePointerSpace(float x, float y, float left, float top,
+                                    float right, float bottom, float width, float height) {
+        pointerMinX = left;
+        pointerMinY = top;
+        pointerRight = right;
+        pointerBottom = bottom;
+        pointerWidth = width;
+        pointerHeight = height;
+        pointerMaxX = Math.max(left, right - width);
+        pointerMaxY = Math.max(top, bottom - height);
+        final float screenX = toScreenX(x);
+        final float screenY = toScreenY(y);
+        final float targetX = clamp(screenX, left, pointerMaxX);
+        final float targetY = clamp(screenY, top, pointerMaxY);
+        if (targetX == screenX && targetY == screenY) {
+            return;
+        }
+        // Pan across the picture first. Any newly exposed blank belongs to
+        // the pointer offset, even when ordinary panning has extra margins.
+        originX = panForPointer(originX, targetX - screenX, insetL, contentWidth(), fbW * scale, viewW);
+        originY = panForPointer(originY, targetY - screenY, insetT, contentHeight(), fbH * scale, viewH);
+        focusX = (centreScreenX() - originX) / scale;
+        focusY = (centreScreenY() - originY) / scale;
+        pointerOffsetX += targetX - toScreenX(x);
+        pointerOffsetY += targetY - toScreenY(y);
+    }
+
+    public float dragPointerX(float x, float dx) {
+        final float wanted = x + dx / scale;
+        final float next = clamp(wanted, 0, fbW - 1);
+        if (next != wanted) {
+            pointerOffsetX += dragPastDesktop(wanted, next, originX(), pointerMinX, pointerMaxX);
+        }
+        return next;
+    }
+
+    public float dragPointerY(float y, float dy) {
+        final float wanted = y + dy / scale;
+        final float next = clamp(wanted, 0, fbH - 1);
+        if (next != wanted) {
+            pointerOffsetY += dragPastDesktop(wanted, next, originY(), pointerMinY, pointerMaxY);
+        }
+        return next;
+    }
+
+    /** Use any visible blank beyond the last remote pixel before stopping the mouse body. */
+    private float dragPastDesktop(float wanted, float to, float origin, float min, float max) {
+        final float projected = to * scale + origin;
+        final float overrun = (wanted - to) * scale;
+        final float desired = clamp(projected + overrun, min, max);
+        // Offer reservePointerSpace the normal pan when the remote cursor itself
+        // crosses the visible bounds. Only make up travel lost to the framebuffer clamp.
+        return clamp(desired - projected, Math.min(0, overrun), Math.max(0, overrun));
+    }
+
+    /** An edge return computed from the position at the end of a touch gesture. */
+    public record PointerReturn(float fromX, float fromY, float toX, float toY,
+                                float offsetX, float offsetY) {
+        public float xAt(float progress) {
+            return fromX + (toX - fromX) * progress;
+        }
+
+        public float yAt(float progress) {
+            return fromY + (toY - fromY) * progress;
+        }
+    }
+
+    public PointerReturn pointerReturn(float x, float y) {
+        final float visibleX = toScreenX(x), visibleY = toScreenY(y);
+        final float desktopRight = originX + fbW * scale, desktopBottom = originY + fbH * scale;
+        // The boundary is where the visible desktop ends and the blank begins.
+        // Both axes must clear it by a full mouse body plus the extra half-size gap.
+        final float edgeX = Math.min(pointerRight, desktopRight + pointerOffsetX) - 1.5f * pointerWidth;
+        final float edgeY = Math.min(pointerBottom, desktopBottom + pointerOffsetY) - 1.5f * pointerHeight;
+        if (visibleX < pointerMinX || visibleX > edgeX || visibleY < pointerMinY || visibleY > edgeY) {
+            return null;
+        }
+        final float restoredEdgeX = Math.min(pointerRight, desktopRight) - 1.5f * pointerWidth;
+        final float restoredEdgeY = Math.min(pointerBottom, desktopBottom) - 1.5f * pointerHeight;
+        final float dx = returnableOffset(pointerOffsetX, originX, pointerMinX, restoredEdgeX, fbW);
+        final float dy = returnableOffset(pointerOffsetY, originY, pointerMinY, restoredEdgeY, fbH);
+        if (dx == 0 && dy == 0) {
+            return null;
+        }
+        return new PointerReturn(x, y,
+                returnCoordinate(x, dx, originX, pointerMinX, restoredEdgeX, fbW),
+                returnCoordinate(y, dy, originY, pointerMinY, restoredEdgeY, fbH), dx, dy);
+    }
+
+    /** Apply the screen translation for one animation frame. */
+    public void applyPointerReturn(PointerReturn motion, float progress) {
+        if (motion.offsetX() != 0) {
+            pointerOffsetX = motion.offsetX() * (1 - progress);
+        }
+        if (motion.offsetY() != 0) {
+            pointerOffsetY = motion.offsetY() * (1 - progress);
+        }
+    }
+
+    private float returnableOffset(float offset, float origin, float min, float edge, int extent) {
+        if (edge < min || origin > edge || origin + (extent - 1) * scale < min) {
+            return 0;
+        }
+        return offset;
+    }
+
+    private float returnCoordinate(float desktop, float offset, float origin,
+                                   float min, float edge, int extent) {
+        final float restored = desktop * scale + origin;
+        if (offset == 0 || (restored >= min && restored <= edge)) {
+            return desktop;
+        }
+        // Remap when the restored position would encroach on the clearance.
+        // Interpolating both coordinates keeps the mouse under the same point
+        // on the phone throughout the return whenever the desktop allows it.
+        final float screen = clamp(restored + offset, min, edge);
+        return clamp((screen - origin) / scale, 0, extent - 1);
+    }
+
+    private static float panForPointer(float origin, float delta, int inset, int content,
+                                       float desktop, int view) {
+        final float wanted = origin + delta;
+        final float clamped = clampAxis(wanted, inset, content, desktop, (view - desktop) / 2f, 0, 0);
+        return clamp(clamped, Math.min(origin, wanted), Math.max(origin, wanted));
+    }
+
+    public void clearPointerSpace() {
+        pointerOffsetX = pointerOffsetY = 0;
     }
 
     // ---- the zoom-button ladder (ScaleManager.z / A / B) ------------------

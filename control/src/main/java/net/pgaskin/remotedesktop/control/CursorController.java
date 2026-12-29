@@ -166,6 +166,14 @@ public final class CursorController implements MouseSink {
         changed();
     }
 
+    /** Move the remote pointer to a desktop pixel without moving the viewport. */
+    public void pointAt(float dx, float dy) {
+        x = Viewport.clamp(dx, 0, viewport.desktopWidth() - 1);
+        y = Viewport.clamp(dy, 0, viewport.desktopHeight() - 1);
+        post();
+        changed();
+    }
+
     /**
      * The window the desktop gets has changed shape (an overlay came up, the
      * IME appeared, a system bar went away), and the picture must not jump.

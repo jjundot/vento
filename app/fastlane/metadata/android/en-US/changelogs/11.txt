@@ -1,2 +1,4 @@
 Check for updates automatically or from Settings, download through mirrors, and verify the APK before installation. Add system keyboard shortcut capture and a toolbar action to switch windows.
 Keep the selected external display mode during a session to prevent flickering on Xiaomi 14.
+Improve foldable remote control with a floating mouse, direct touch, two-finger gestures, and a draggable shortcut bar with window switching.
+Add a split keyboard with shortcuts, number and symbol pages, and swipe-up characters.

@@ -31,7 +31,7 @@ public final class AppSettings {
     public static final String KEY_TWO_LINE_KEYS = "twoLineKeys";  // the extension row's shape
     public static final String KEY_MAC_KEYS = "macKeys";           // Option and CMD on it
     public static final String KEY_CONTROLS = "controls";          // which controls the session has
-    public static final String KEY_TOOLBAR_POS = "toolbarPos";     // ... and where that one sits, %
+    public static final String KEY_TOOLBAR_POS = "toolbarPos";     // shortcut bar x,y as percentages
     public static final String KEY_FLOATING_MOUSE_POS = "floatingMousePos"; // top-left x,y as % of the surface, may be <0 or >100 (off screen)
     public static final String KEY_CLIPBOARD_OUT = "clipboardOut";
     public static final String KEY_CLIPBOARD_IN = "clipboardIn";
@@ -67,8 +67,8 @@ public final class AppSettings {
         m.put(KEY_MODIFIER_RESETS_IME, true);
         m.put(KEY_TWO_LINE_KEYS, false);
         m.put(KEY_MAC_KEYS, true);
-        m.put(KEY_CONTROLS, CONTROLS_REGIONS);
-        m.put(KEY_TOOLBAR_POS, "35");
+        m.put(KEY_CONTROLS, CONTROLS_TOOLBAR);
+        m.put(KEY_TOOLBAR_POS, "3,62,edge");
         m.put(KEY_FLOATING_MOUSE_POS, "62,55");
         m.put(KEY_CLIPBOARD_OUT, true);
         m.put(KEY_CLIPBOARD_IN, true);
@@ -285,21 +285,20 @@ public final class AppSettings {
         return !CONTROLS_TOOLBAR.equals(controls(ctx));
     }
 
-    /**
-     * Where the toolbar sits, as a fraction of the band it may be dragged in.
-     *
-     * <p>Per phone rather than per connection: where a thumb reaches depends on
-     * the hand holding the phone. Stored as a percentage in a string, and parsed
-     * leniently as the session timeout is, since an imported file can contain
-     * anything; an unparseable value falls back to the default of 35%.
-     */
-    public static float toolbarPosition(Context ctx) {
-        try {
-            final int pc = Integer.parseInt((String) value(ctx, KEY_TOOLBAR_POS));
-            return Math.min(100, Math.max(0, pc)) / 100f;
-        } catch (NumberFormatException e) {
-            return 0.35f;
+    /** The shortcut bar's position in the space it can move through. */
+    public static float[] toolbarPosition(Context ctx) {
+        final String[] parts = ((String) value(ctx, KEY_TOOLBAR_POS)).split(",");
+        final boolean dockAware = parts.length == 3 && "edge".equals(parts[2]);
+        if (dockAware || parts.length == 2) {
+            try {
+                // Older placements keep their horizontal position and use the current default height.
+                return new float[]{Integer.parseInt(parts[0]) / 100f,
+                        dockAware ? Integer.parseInt(parts[1]) / 100f : 0.62f};
+            } catch (NumberFormatException ignored) {
+                // Fall back to the default position for malformed imports.
+            }
         }
+        return new float[]{0.03f, 0.62f};
     }
 
     /**
@@ -323,9 +322,9 @@ public final class AppSettings {
                 Math.round(x * 100) + "," + Math.round(y * 100)).apply();
     }
 
-    public static void setToolbarPosition(Context ctx, float fraction) {
+    public static void setToolbarPosition(Context ctx, float x, float y) {
         prefs(ctx).edit().putString(KEY_TOOLBAR_POS,
-                String.valueOf(Math.round(Math.min(1, Math.max(0, fraction)) * 100))).apply();
+                Math.round(x * 100) + "," + Math.round(y * 100) + ",edge").apply();
     }
 
     /**

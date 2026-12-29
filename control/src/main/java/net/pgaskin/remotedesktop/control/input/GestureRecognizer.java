@@ -101,6 +101,7 @@ public final class GestureRecognizer implements TouchRouter.Listener {
     }
 
     // --- tap regions (ours; the original has a floating toolbar instead) ----
+    private Runnable onDesktopTap;
     private TapRegions regions;
     private RegionSink regionSink;
 
@@ -156,6 +157,11 @@ public final class GestureRecognizer implements TouchRouter.Listener {
     public void setRegions(TapRegions regions, RegionSink sink) {
         this.regions = regions;
         this.regionSink = sink;
+    }
+
+    /** Called after an unclaimed single-finger tap sends a left click. */
+    public void setOnDesktopTap(Runnable listener) {
+        onDesktopTap = listener;
     }
 
     /**
@@ -591,6 +597,9 @@ public final class GestureRecognizer implements TouchRouter.Listener {
             };
             if (button != null) {
                 press(button);
+                if (button == Button.LEFT && onDesktopTap != null) {
+                    onDesktopTap.run();
+                }
             }
         }
         reset();

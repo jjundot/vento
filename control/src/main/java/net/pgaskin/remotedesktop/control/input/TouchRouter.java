@@ -35,6 +35,8 @@ public final class TouchRouter {
         void touchEnded(int id, float prevX, float prevY, float x, float y, long t);
 
         void touchCancelled(long t);
+
+        default void touchMoveFinished() {}
     }
 
     /** Sees every frame before it is dispatched. Used by the fixture recorder. */
@@ -155,6 +157,7 @@ public final class TouchRouter {
                     lastY[k] = y;
                     listener.touchMoved(id, px, py, x, y, f.time);
                 }
+                listener.touchMoveFinished();
             }
             case UP -> {
                 final int i = clampIndex(f);

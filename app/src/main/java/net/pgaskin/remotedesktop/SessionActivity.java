@@ -1639,8 +1639,7 @@ public final class SessionActivity extends Activity
         view.setRegionHints(AppSettings.regionsShown(this) ? Map.of(
                 TapRegions.DISCONNECT, getString(R.string.hints_region_disconnect),
                 TapRegions.INFORMATION, getString(R.string.hints_region_information),
-                TapRegions.KEYBOARD, getString(R.string.hints_region_keyboard),
-                TapRegions.MOUSE, getString(R.string.hints_region_mouse)) : null);
+                TapRegions.KEYBOARD, getString(R.string.hints_region_keyboard)) : null);
     }
 
     /**

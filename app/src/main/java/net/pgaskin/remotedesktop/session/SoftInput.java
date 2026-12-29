@@ -120,15 +120,6 @@ final class SoftInput {
         setKeyboardVisible(!keyboard.visible());
     }
 
-    void toggleOverlay() {
-        if (overlay.visible()) {
-            overlay.setVisible(false);
-        } else {
-            setKeyboardVisible(false);
-            overlay.setVisible(true);
-        }
-    }
-
     /**
      * Hide both, and do not show the overlay again later. For a session that
      * has become view-only, where they are hidden rather than disabled: a row of
@@ -136,8 +127,12 @@ final class SoftInput {
      */
     void hideAll() {
         setKeyboardVisible(false);
-        overlay.setVisible(false);
+        hideOverlay();
+    }
+
+    void hideOverlay() {
         overlayHiddenByKeyboard = false;
+        overlay.setVisible(false);
     }
 
     /** The extension row's model changed, from here or from its own ✕. */

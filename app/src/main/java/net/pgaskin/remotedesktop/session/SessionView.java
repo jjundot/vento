@@ -3,12 +3,15 @@
 
 package net.pgaskin.remotedesktop.session;
 
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Insets;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
@@ -22,6 +25,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.RoundedCorner;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -29,6 +33,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
 
 import net.pgaskin.remotedesktop.AppSettings;
+import net.pgaskin.remotedesktop.R;
 import net.pgaskin.remotedesktop.InputSettings;
 import net.pgaskin.remotedesktop.backend.Backend;
 import net.pgaskin.remotedesktop.backend.Monitor;
@@ -38,12 +43,14 @@ import net.pgaskin.remotedesktop.control.input.AndroidScheduler;
 import net.pgaskin.remotedesktop.control.input.Button;
 import net.pgaskin.remotedesktop.control.input.Config;
 import net.pgaskin.remotedesktop.control.input.ExtensionKeyboard;
+import net.pgaskin.remotedesktop.control.input.DesktopTouch;
 import net.pgaskin.remotedesktop.control.input.FloatingMouse;
 import net.pgaskin.remotedesktop.control.input.FullKeyboard;
 import net.pgaskin.remotedesktop.control.input.GestureRecognizer;
 import net.pgaskin.remotedesktop.control.input.KeySink;
 import net.pgaskin.remotedesktop.control.input.Keysym;
 import net.pgaskin.remotedesktop.control.input.MouseOverlay;
+import net.pgaskin.remotedesktop.control.input.MouseSink;
 import net.pgaskin.remotedesktop.control.input.PhysicalKeyboard;
 import net.pgaskin.remotedesktop.control.input.PhysicalMouse;
 import net.pgaskin.remotedesktop.control.input.RegionSink;
@@ -56,6 +63,7 @@ import net.pgaskin.remotedesktop.control.ui.TextInput;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -172,10 +180,13 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
     private final CursorController cursor;
     private final GestureRecognizer gestures;
     private final TouchRouter router;
-    private final TapRegions tapRegions = TapRegions.standard();
+    private final TapRegions tapRegions = new TapRegions(TapRegions.standard().regions().stream()
+            .filter(region -> !TapRegions.MOUSE.equals(region.name()))
+            .toArray(TapRegions.Region[]::new));
     private final MouseOverlay overlay;
     private final FloatingMouse floatingMouse;
     private final FullKeyboard fullKeyboard;
+    private final Set<Integer> externalShiftKeys = new HashSet<>();
     private final ExtensionKeyboard keyboard;
     private final Toolbar toolbar;
     private final PhysicalMouse mouse;
@@ -208,9 +219,11 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      * applied.
      */
     private int[] windowEdges = {-1, -1, -1, -1};
-    /** The toolbar's box, handed back to the system: see {@link #applyGestureExclusion}. */
-    private final android.graphics.Rect exclusion = new android.graphics.Rect();
-    private final List<android.graphics.Rect> exclusions = new ArrayList<>(1);
+    private Insets mouseInsets = Insets.NONE;
+    private int toolbarBottomInset;
+    private int keyboardViewportInset;
+    private Insets systemGestures = Insets.NONE;
+    private Insets mandatoryGestures = Insets.NONE;
 
     // Volatile because damaged() is called on the protocol thread; the mirror
     // is only replaced on the main thread, which is also where onDraw runs.
@@ -220,6 +233,23 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
     private Bitmap cursorShape;
     private int cursorHotX, cursorHotY;
 
+    private enum MouseMode {
+        TOUCH, MOUSE;
+
+        MouseMode next() {
+            return this == TOUCH ? MOUSE : TOUCH;
+        }
+    }
+    private static final String MENU = "menu";
+    private static final String SYSTEM_KEYBOARD = "system_keyboard";
+    private static final Toolbar.Item MENU_ITEM = new Toolbar.Item(MENU, MENU);
+    private SessionMenu sessionMenu;
+    private boolean shortcutKeyboardPinned;
+    private MouseMode mouseMode;
+    private float virtualX, virtualY;
+    private boolean virtualMousePlaced;
+    private boolean touchGestureActive;
+    private ValueAnimator pointerReturnAnimator;
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
 
     private float baseScale = 1.0f;
@@ -266,6 +296,7 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
     public SessionView(Context ctx, Backend backend, Host host, Config cfg) {
         super(ctx);
         this.backend = backend;
+        mouseMode = backend.viewOnly() ? MouseMode.TOUCH : MouseMode.MOUSE;
         this.host = host;
         this.cfg = cfg;
         viewport = new Viewport(cfg.density);
@@ -273,14 +304,108 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         cursor.setListener(this);
         gestures = new GestureRecognizer(cfg, cursor, this, scheduler);
         gestures.setRegions(tapRegions, this);
-        router = new TouchRouter(gestures);
+        router = new TouchRouter(new DesktopTouch(cfg, gestures, cursor.newButtonSource(),
+                new DesktopTouch.Target() {
+                    @Override
+                    public boolean isDirect() {
+                        return usesAbsolutePointer();
+                    }
+
+                    @Override
+                    public boolean movesPointer() {
+                        return mouseMode == MouseMode.MOUSE;
+                    }
+
+                    @Override
+                    public boolean scrollsVertically() {
+                        return !backend.viewOnly() && (externalW > 0 || AppSettings.immersive(ctx));
+                    }
+
+                    @Override
+                    public void movePointer(float dx, float dy) {
+                        if (usesAbsolutePointer()) {
+                            moveVirtualPointer(dx, dy);
+                        } else {
+                            cursor.mouseMove(dx, dy);
+                        }
+                    }
+
+                    @Override
+                    public boolean tapControl(float x, float y) {
+                        final TapRegions.Region region = AppSettings.regionsShown(ctx)
+                                ? tapRegions.hit(x, y, getWidth(), getHeight()) : null;
+                        return region != null && regionTapped(region, x, y);
+                    }
+
+                    @Override
+                    public void desktopTapped() {
+                        if (shortcutKeyboardVisible() && !shortcutKeyboardPinned) {
+                            setShortcutKeyboardVisible(false);
+                        }
+                    }
+
+                    @Override
+                    public boolean pointAt(float x, float y, boolean clampToDesktop) {
+                        if (!desktopKnown || backend.viewOnly()) {
+                            return false;
+                        }
+                        if (mouseMode == MouseMode.MOUSE) {
+                            if (usesAbsolutePointer()) {
+                                cursor.pointAt(virtualX, virtualY);
+                            }
+                            return true;
+                        }
+                        if (cursor.isRelative()) {
+                            return false;
+                        }
+                        final float dx = viewport.toDesktopX(x), dy = viewport.toDesktopY(y);
+                        if (!clampToDesktop && (dx < 0 || dy < 0
+                                || dx >= viewport.desktopWidth() || dy >= viewport.desktopHeight())) {
+                            return false;
+                        }
+                        cursor.pointAt(dx, dy);
+                        return true;
+                    }
+
+                    @Override
+                    public void transform(float oldX, float oldY, float x, float y, float factor) {
+                        if (desktopKnown) {
+                            viewport.transform(oldX, oldY, x, y, factor);
+                            onCursorChanged();
+                        }
+                    }
+                }, scheduler, ViewConfiguration.get(ctx).getScaledTouchSlop(),
+                ViewConfiguration.getLongPressTimeout()));
         // Its own button source, so a tap on the touchpad during an
         // overlay-held drag cannot release what the overlay is holding.
         overlay = new MouseOverlay(cfg, cursor.newButtonSource(), scheduler);
         // Their own button/key sources, for the same reason the overlay has
         // one: a floating-window drag and a touchpad tap must not release
         // each other's buttons, and the full keyboard's modifiers are its own.
-        floatingMouse = new FloatingMouse(cfg, cursor.newButtonSource(), scheduler);
+        final MouseSink virtualButtons = cursor.newButtonSource();
+        floatingMouse = new FloatingMouse(cfg, new MouseSink() {
+            @Override
+            public void mouseMove(float dx, float dy) {
+                if (usesAbsolutePointer()) {
+                    moveVirtualPointer(dx, dy);
+                } else {
+                    virtualButtons.mouseMove(dx, dy);
+                }
+            }
+
+            @Override
+            public void mouseDown(int mask) {
+                if (usesAbsolutePointer() && desktopKnown) {
+                    cursor.pointAt(virtualX, virtualY);
+                }
+                virtualButtons.mouseDown(mask);
+            }
+
+            @Override
+            public void mouseUp(int mask) {
+                virtualButtons.mouseUp(mask);
+            }
+        }, scheduler);
         fullKeyboard = new FullKeyboard(cfg, this, scheduler);
         keyboard = new ExtensionKeyboard(cfg, this, scheduler, keyList(ctx));
         // The three helpers the callbacks below delegate to, built before the
@@ -294,19 +419,16 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         paste = new PasteTyper(this, scheduler, host::confirmPaste, host::nothingToPaste);
         follower = new WindowFollower(backend);
         overlay.setListener(this);
-        floatingMouse.setListener(this);
+        floatingMouse.setVisible(mouseMode == MouseMode.MOUSE);
         final float[] floatingPos = AppSettings.floatingMousePosition(ctx);
         floatingMouse.setPosition(floatingPos[0], floatingPos[1]);
+        floatingMouse.setListener(this);
         fullKeyboard.setListener(this);
         keyboard.setListener(this);
-        toolbar = new Toolbar(cfg, scheduler);
-        toolbar.setItems(Toolbar.standard());
-        toolbar.setPosition(AppSettings.toolbarPosition(ctx));
-        // Claim order is priority: the toolbar first (collapsed, only its
-        // handle claims; expanded, the column), then the floating window and full keyboard
-        // (they float over the desktop), then the overlay and extension row.
-        // A pointer none of them claims reaches the gesture layer, which is
-        // how direct touch and the floating mouse work at the same time.
+        toolbar = new Toolbar(cfg, scheduler, true);
+        final float[] shortcutsPosition = AppSettings.toolbarPosition(ctx);
+        toolbar.setPosition(shortcutsPosition[0], shortcutsPosition[1]);
+        // The shortcut bar gets first refusal where it overlaps another widget.
         router.addClaim(toolbar);
         router.addClaim(floatingMouse);
         router.addClaim(fullKeyboard);
@@ -456,9 +578,10 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         // does not need to be replayed.
         mirror = new Mirror(width, height,
                 tileSize > 0 ? tileSize : Mirror.DEFAULT_TILE);
+        final boolean wasFitted = directViewWasFitted();
         viewport.setDesktopSize(width, height);
         desktopKnown = true;
-        place();
+        place(wasFitted);
         frameEnd();
     }
 
@@ -502,8 +625,17 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      */
     @Override
     public void pointerMode(boolean relative) {
+        if (cursor.isRelative() == relative) {
+            return;
+        }
+        cancelTouches(SystemClock.uptimeMillis());
+        gestures.cancelAll(SystemClock.uptimeMillis());
         cursor.setRelative(relative);
         gestures.setRelative(relative);
+        virtualX = cursor.x();
+        virtualY = cursor.y();
+        onCursorChanged();
+        syncToolbarState();
         invalidate();
     }
 
@@ -563,6 +695,7 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
 
     @Override
     protected void onDetachedFromWindow() {
+        dismissSessionMenu();
         super.onDetachedFromWindow();
         clipboard.stop();
         scheduler.removeCallbacks(sessionTick);
@@ -651,9 +784,10 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      * which is why switching away from it mid-drag leaves the button down.
      */
     public void suspendInput() {
+        dismissSessionMenu();
         paste.cancel();
         final long now = SystemClock.uptimeMillis();
-        router.cancel(now);
+        cancelTouches(now);
         gestures.cancelAll(now);
         keyboard.clearModifiers();
         fullKeyboard.clearModifiers();
@@ -666,13 +800,14 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        final boolean wasFitted = directViewWasFitted();
         viewport.setViewSize(w, h);
         gestures.setViewSize(w, h);
         overlay.setViewSize(w, h);
         keyboard.setViewSize(w, h);
         toolbar.setViewSize(w, h);
         updateSurfaceSize();
-        place();
+        place(wasFitted);
         // On any window size change rather than only orientation changes: a
         // split screen being resized needs the same, and this activity handles
         // its own configuration changes, so it is not recreated.
@@ -711,17 +846,15 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         // onCheckIsTextEditor either way, dropping a connection opened
         // before the move.
         softInput.setImeAllowed(w <= 0);
+        fullKeyboard.setBottomInset(w > 0 ? 0 : toolbarBottomInset);
         if ((w > 0) != wasExternal) {
             final InputMethodManager imm = getContext()
                     .getSystemService(InputMethodManager.class);
             if (imm != null) {
                 imm.restartInput(this);
             }
-            // A new surface starts with the toolbar collapsed to its handle:
-            // on an external display the column would sit over a full-screen
-            // desktop nobody summoned it onto, and back on the phone it is
-            // the same fresh start.
-            toolbar.setExpanded(false);
+            // Close the shortcut menu when moving between surfaces.
+            dismissSessionMenu();
             syncToolbarState();
             applyInsets();
         }
@@ -811,9 +944,14 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      * depends on the aspect ratio, so the scale is re-snapped either way.
      */
     private void place() {
+        place(false);
+    }
+
+    private void place(boolean refit) {
         if (getWidth() == 0 || !desktopKnown) {
             return;
         }
+        stopPointerReturn();
         if (externalW > 0) {
             // On a monitor the whole desktop belongs on screen, fitted: at
             // the requested size that is scale 1 point to point, and while
@@ -829,13 +967,25 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
             placed = true;
             final float w = viewport.desktopWidth(), h = viewport.desktopHeight();
             viewport.setFocus(w / 2, h / 2);
-            viewport.centreOn(w / 2, h / 2, viewport.snapScale(1.0f));
-            cursor.setPosition(w / 2, h / 2);
+            viewport.centreOn(w / 2, h / 2, usesAbsolutePointer()
+                    ? viewport.minScale() : viewport.snapScale(1.0f));
+            virtualX = w / 2;
+            virtualY = h / 2;
+            cursor.setPosition(virtualX, virtualY);
+        } else if (usesAbsolutePointer() && refit) {
+            viewport.centreOn(viewport.desktopWidth() / 2f, viewport.desktopHeight() / 2f,
+                    viewport.minScale());
+        } else if (usesAbsolutePointer()) {
+            viewport.centreOn(viewport.focusX(), viewport.focusY(),
+                    Math.max(viewport.getScale(), viewport.minScale()));
         } else {
             viewport.centreOn(cursor.x(), cursor.y(), viewport.snapScale(viewport.getScale()));
         }
+        if (keyboardViewportInset > 0) {
+            revealDesktopBottomAboveKeyboard();
+        }
         baseScale = viewport.getScale();
-        invalidate();
+        onCursorChanged();
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -846,7 +996,67 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         if (!cursorLocal && PhysicalMouse.isMouse(ev) && mouse.onTouchEvent(ev)) {
             return true;
         }
-        return router.onTouchEvent(ev);
+        final int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            stopPointerReturn();
+            touchGestureActive = true;
+        }
+        final boolean handled = router.onTouchEvent(ev);
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            finishTouchGesture();
+        }
+        return handled;
+    }
+
+    private void cancelTouches(long time) {
+        touchGestureActive = false;
+        stopPointerReturn();
+        router.cancel(time);
+    }
+
+    private void finishTouchGesture() {
+        if (!touchGestureActive) {
+            return;
+        }
+        touchGestureActive = false;
+        if (mouseMode != MouseMode.MOUSE || !desktopKnown || !usesAbsolutePointer()) {
+            return;
+        }
+        final Viewport.PointerReturn motion = viewport.pointerReturn(virtualX, virtualY);
+        if (motion == null) {
+            return;
+        }
+        pointerReturnAnimator = ValueAnimator.ofFloat(0f, 1f);
+        pointerReturnAnimator.setDuration(200);
+        pointerReturnAnimator.addUpdateListener(animation -> {
+            final float progress = (float) animation.getAnimatedValue();
+            viewport.applyPointerReturn(motion, progress);
+            virtualX = motion.xAt(progress);
+            virtualY = motion.yAt(progress);
+            if (progress >= 1f) {
+                pointerReturnAnimator = null;
+                commitPointerReturn();
+            } else {
+                onCursorChanged();
+            }
+        });
+        pointerReturnAnimator.start();
+    }
+
+    private void stopPointerReturn() {
+        if (pointerReturnAnimator != null) {
+            pointerReturnAnimator.cancel();
+            pointerReturnAnimator = null;
+            commitPointerReturn();
+        }
+    }
+
+    private void commitPointerReturn() {
+        if (virtualX != cursor.x() || virtualY != cursor.y()) {
+            cursor.pointAt(virtualX, virtualY);
+        } else {
+            onCursorChanged();
+        }
     }
 
     // ---- physical mouse -----------------------------------------------------
@@ -1161,31 +1371,83 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         viewport.setFocus(viewport.toDesktopX(screenX), viewport.toDesktopY(screenY));
     }
 
+    private void setMouseMode(MouseMode mode) {
+        if (mouseMode == mode) {
+            return;
+        }
+        final long now = SystemClock.uptimeMillis();
+        cancelTouches(now);
+        gestures.cancelAll(now);
+        if (mouseMode == MouseMode.TOUCH) {
+            virtualX = cursor.x();
+            virtualY = cursor.y();
+        }
+        mouseMode = mode;
+        if (mode == MouseMode.MOUSE) {
+            softInput.hideOverlay();
+        }
+        floatingMouse.setVisible(mode != MouseMode.TOUCH);
+        syncToolbarState();
+        onCursorChanged();
+    }
+
+    private void moveVirtualPointer(float dx, float dy) {
+        if (!desktopKnown || backend.viewOnly()) {
+            return;
+        }
+        virtualX = viewport.dragPointerX(virtualX, dx);
+        virtualY = viewport.dragPointerY(virtualY, dy);
+        cursor.pointAt(virtualX, virtualY);
+    }
+
     @Override
     public void onCursorChanged() {
-        // The floating mouse's top-left corner rides the cursor arrow;
-        // while the body is being dragged it is driving, not following.
+        if (!virtualMousePlaced && placed && desktopKnown && usesAbsolutePointer()
+                && floatingMouse.visible() && floatingMouse.windowRight() > floatingMouse.windowLeft()
+                && floatingMouse.windowBottom() > floatingMouse.windowTop()) {
+            virtualMousePlaced = true;
+            viewport.clearPointerSpace();
+            virtualX = viewport.initialPointerX(mouseInsets.left,
+                    getWidth() - Math.max(mouseInsets.right, viewport.insetRight()),
+                    floatingMouse.windowRight() - floatingMouse.windowLeft());
+            virtualY = viewport.initialPointerY(mouseInsets.top,
+                    getHeight() - Math.max(mouseInsets.bottom, viewport.insetBottom()),
+                    floatingMouse.windowBottom() - floatingMouse.windowTop());
+            cursor.pointAt(virtualX, virtualY);
+            return;
+        }
         if (syncFloatingMouseToCursor()) {
             notifyPhoneWidgets();
         }
         invalidate();
     }
 
-    /**
-     * Align the floating mouse's top-left corner with the cursor arrow.
-     * Cursor coordinates are desktop-view pixels; the body lives on the
-     * phone surface in a secondary-display session, hence the scale back.
-     */
     private boolean syncFloatingMouseToCursor() {
+        final boolean anchored = desktopKnown && getWidth() > 0 && getHeight() > 0
+                && usesAbsolutePointer() && floatingMouse.visible();
+        floatingMouse.setAnchored(anchored);
+        if (anchored) {
+            virtualX = Viewport.clamp(virtualX, 0, viewport.desktopWidth() - 1);
+            virtualY = Viewport.clamp(virtualY, 0, viewport.desktopHeight() - 1);
+            final float width = floatingMouse.windowRight() - floatingMouse.windowLeft();
+            final float height = floatingMouse.windowBottom() - floatingMouse.windowTop();
+            final int right = Math.max(mouseInsets.right, viewport.insetRight());
+            final int bottom = Math.max(mouseInsets.bottom, viewport.insetBottom());
+            viewport.reservePointerSpace(virtualX, virtualY,
+                    mouseInsets.left, mouseInsets.top,
+                    getWidth() - right, getHeight() - bottom, width, height);
+            return floatingMouse.syncTopLeftTo(viewport.toScreenX(virtualX),
+                    viewport.toScreenY(virtualY));
+        }
+        viewport.clearPointerSpace();
         if (!floatingMouse.visible() || cursor.isRelative()) {
             return false;
         }
-        final float sx = externalW > 0 && phoneSurfaceW > 0 && getWidth() > 0
+        final float sx = phoneSurfaceW > 0 && getWidth() > 0
                 ? (float) getWidth() / phoneSurfaceW : 1f;
-        final float sy = externalW > 0 && phoneSurfaceH > 0 && getHeight() > 0
+        final float sy = phoneSurfaceH > 0 && getHeight() > 0
                 ? (float) getHeight() / phoneSurfaceH : 1f;
-        return floatingMouse.syncTopLeftTo(cursor.screenX() / sx,
-                cursor.screenY() / sy);
+        return floatingMouse.syncTopLeftTo(cursor.screenX() / sx, cursor.screenY() / sy);
     }
 
     /**
@@ -1208,11 +1470,26 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
     @Override
     public void keyDown(int keysym, int keyId) {
         backend.keyDown(keysym, keyId);
+        if ((keysym == Keysym.SHIFT_L || keysym == Keysym.SHIFT_R)
+                && (keyId < KeySink.ID_FULL_KEYBOARD || keyId >= KeySink.ID_TOOLBAR)
+                && externalShiftKeys.add(keyId)) {
+            syncFullKeyboardShift();
+        }
     }
 
     @Override
     public void keyUp(int keyId) {
         backend.keyUp(keyId);
+        if (externalShiftKeys.remove(keyId)) {
+            syncFullKeyboardShift();
+        }
+    }
+
+    private void syncFullKeyboardShift() {
+        if (fullKeyboard.setExternalShiftHeld(!externalShiftKeys.isEmpty()) && fullKeyboard.visible()) {
+            invalidate();
+            notifyPhoneWidgets();
+        }
     }
 
     // ---- system IME ---------------------------------------------------------
@@ -1276,9 +1553,26 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      */
     @Override
     public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+        final Insets gestureInsets = insets.getInsets(WindowInsets.Type.systemGestures());
+        final Insets mandatoryInsets = insets.getInsets(WindowInsets.Type.mandatorySystemGestures());
+        if (!systemGestures.equals(gestureInsets) || !mandatoryGestures.equals(mandatoryInsets)) {
+            systemGestures = gestureInsets;
+            mandatoryGestures = mandatoryInsets;
+            applyGestureExclusion();
+        }
         final int[] edges = windowEdges(insets);
         boolean changed = !Arrays.equals(edges, windowEdges);
         windowEdges = edges;
+        // The floating mouse uses the visible area. Applying the corner
+        // radius along the full edge stops a drag early even at mid-screen.
+        final Insets visibleEdges = insets.getInsets(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        changed |= !mouseInsets.equals(visibleEdges);
+        mouseInsets = visibleEdges;
+        final int visibleBottom = visibleEdges.bottom;
+        changed |= toolbarBottomInset != visibleBottom;
+        toolbarBottomInset = visibleBottom;
+        fullKeyboard.setBottomInset(externalW > 0 ? 0 : visibleBottom);
         // Not short-circuiting: the IME is checked whatever the edges did.
         changed |= softInput.imeInsets(insets);
         if (changed) {
@@ -1339,6 +1633,7 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
 
     @Override
     public void floatingMouseChanged() {
+        syncFloatingMouseToCursor();
         gestures.setExternalButtonHeld(
                 ((overlay.heldMask() | floatingMouse.heldMask()) & Button.DRAG_MASK) != 0);
         syncToolbarState();
@@ -1457,38 +1752,47 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
                 && v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK);
     }
 
-    /**
-     * Set the area the viewport clamps to, excluding whatever the overlay or the
-     * keyboard covers. Through the cursor rather than the viewport directly,
-     * because the desktop must not jump when a widget appears over it (see
-     * {@link CursorController#setInsets}).
-     */
+    /** Size the viewport and shortcut bar around the keyboard and overlays. */
     private void applyInsets() {
+        stopPointerReturn();
         final int right = (int) overlay.insetRightPx();
-        int bottom = (int) Math.max(overlay.insetBottomPx(), keyboard.insetBottomPx());
+        int keyboardBottom = Math.max((int) Math.ceil(keyboard.heightPx()), softInput.imeHeight());
         if (externalW <= 0) {
-            bottom = Math.max(bottom, (int) fullKeyboard.heightPx());
+            keyboardBottom = Math.max(keyboardBottom, (int) Math.ceil(fullKeyboard.heightPx()));
         }
-        // The IME on its own, in case it outlives the row that requested it.
-        bottom = Math.max(bottom, softInput.imeHeight());
+        final boolean revealBottom = keyboardBottom > 0 && keyboardBottom != keyboardViewportInset;
+        keyboardViewportInset = keyboardBottom;
+        final int bottom = Math.max((int) overlay.insetBottomPx(), keyboardBottom);
         // Nothing insets the left or the top, so those margins are the full
         // edge size. Set before the insets so that the re-clamp setInsets ends
         // with comes last; a margin that changed alone re-clamps by itself.
         viewport.setPanMargins(panMargin(windowEdges[0], 0), panMargin(windowEdges[1], 0),
                 panMargin(windowEdges[2], right), panMargin(windowEdges[3], bottom));
-        cursor.setInsets(0, 0, right, bottom);
-        // The toolbar floats over the picture, so it is not inset like the
-        // desktop. It needs the band it may be dragged in: inside this window's
-        // edges, and clear of the keyboard's full height, which is larger than
-        // the keyboard's inset.
-        // Flush to the left edge regardless of what covers it: the toolbar is
-        // a widget over the picture, and a column indented by a corner radius
-        // looks detached. Only the top and bottom are kept clear, since that is
-        // where the bars and cutouts are.
-        toolbar.setInsets(0, windowEdges[1],
-                Math.max(windowEdges[3], keyboard.heightPx()));
+        if (usesAbsolutePointer() || keyboardBottom > 0) {
+            viewport.setInsets(0, 0, right, bottom);
+            viewport.centreOn(viewport.focusX(), viewport.focusY(),
+                    Math.max(viewport.getScale(), viewport.minScale()));
+            if (revealBottom) {
+                revealDesktopBottomAboveKeyboard();
+            }
+            onCursorChanged();
+        } else {
+            cursor.setInsets(0, 0, right, bottom);
+        }
+        toolbar.setInsets(windowEdges[0], windowEdges[1], Math.max(windowEdges[2], right),
+                Math.max(toolbarBottomInset, bottom));
+        applyGestureExclusion();
         baseScale = viewport.getScale();
         invalidate();
+    }
+
+    private void revealDesktopBottomAboveKeyboard() {
+        viewport.revealDesktopBottom();
+        if (usesAbsolutePointer() && floatingMouse.visible()) {
+            // If the top of a zoomed picture moved off screen, keep the
+            // floating controls reachable without pulling the desktop back down.
+            virtualY = Math.max(virtualY, viewport.toDesktopY(mouseInsets.top));
+        }
     }
 
     /**
@@ -1503,6 +1807,15 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      */
     private int panMargin(int edge, int inset) {
         return (cfg.panMarginInsets ? Math.max(edge - inset, 0) : 0) + (int) cfg.panMarginPx;
+    }
+
+    private boolean directViewWasFitted() {
+        return usesAbsolutePointer() && placed
+                && Math.abs(viewport.getScale() - viewport.minScale()) < 0.001f;
+    }
+
+    private boolean usesAbsolutePointer() {
+        return externalW <= 0 && !cursor.isRelative();
     }
 
     // ---- RegionSink --------------------------------------------------------
@@ -1528,43 +1841,24 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         switch (name) {
             case TapRegions.DISCONNECT -> host.disconnectRequested();
             case TapRegions.INFORMATION -> host.informationRequested();
-            case TapRegions.MOUSE -> {
-                if (backend.viewOnly()) {
-                    return false;
-                }
-                softInput.toggleOverlay();
-            }
             case TapRegions.KEYBOARD -> {
-                // No keyboard on an external display either: a touch on
-                // the phone capture surface maps into this region at the
-                // bottom of the desktop, which is how the phone IME kept
-                // appearing there uninvited.
                 if (backend.viewOnly() || externalW > 0) {
                     return false;
                 }
-                softInput.toggleKeyboard();
+                setShortcutKeyboardVisible(!shortcutKeyboardVisible());
             }
             case TapRegions.FLOATING_MOUSE -> {
                 if (backend.viewOnly()) {
                     return false;
                 }
-                floatingMouse.toggle();
-                if (syncFloatingMouseToCursor()) {
-                    invalidate();
-                    notifyPhoneWidgets();
-                }
+                setMouseMode(mouseMode.next());
             }
-            case TapRegions.FULL_KEYBOARD -> {
-                if (backend.viewOnly()) {
+            case SYSTEM_KEYBOARD -> {
+                if (backend.viewOnly() || externalW > 0) {
                     return false;
                 }
-                // Mutually exclusive with the system IME + extension row:
-                // showing the full keyboard hides both, and vice versa is
-                // handled where the row is shown (SoftInput via toggle).
-                if (!fullKeyboard.visible()) {
-                    softInput.setKeyboardVisible(false);
-                }
-                fullKeyboard.toggle();
+                fullKeyboard.setVisible(false);
+                softInput.toggleKeyboard();
             }
             case TapRegions.SWITCH_WINDOW -> {
                 if (backend.viewOnly()) {
@@ -1595,77 +1889,138 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
     @Override
     public void toolbarAction(String name) {
         lastRegion = name;
+        if (MENU.equals(name)) {
+            showSessionMenu();
+            return;
+        }
+        if (TapRegions.KEYBOARD.equals(name)) {
+            cycleShortcutKeyboard();
+            return;
+        }
         controlAction(name);
     }
 
-    @Override
-    public void toolbarMoved(float fraction) {
-        AppSettings.setToolbarPosition(getContext(), fraction);
+    private void showSessionMenu() {
+        if (sessionMenu != null || !isAttachedToWindow()) {
+            return;
+        }
+        final List<SessionMenu.Action> actions = new ArrayList<>();
+        if (!backend.viewOnly()) {
+            actions.add(new SessionMenu.Action(TapRegions.SWITCH_WINDOW, "switch_window",
+                    R.string.session_shortcut_switch_window, true));
+        }
+        actions.add(new SessionMenu.Action(TapRegions.INFORMATION, "info",
+                R.string.session_shortcut_info, false));
+        if (!backend.viewOnly() && externalW <= 0) {
+            actions.add(new SessionMenu.Action(SYSTEM_KEYBOARD, "full_keyboard",
+                    R.string.session_shortcut_system_keyboard, false));
+        }
+        actions.add(new SessionMenu.Action(TapRegions.DISCONNECT, "disconnect",
+                R.string.session_disconnect, false));
+        final long now = SystemClock.uptimeMillis();
+        cancelTouches(now);
+        gestures.cancelAll(now);
+        sessionMenu = new SessionMenu(getContext(), chrome, actions, this::controlAction);
+        sessionMenu.setOnDismissListener(dialog -> {
+            if (dialog == sessionMenu) {
+                sessionMenu = null;
+                toolbar.setActive(MENU, false);
+            }
+        });
+        sessionMenu.show();
+        toolbar.setActive(MENU, true);
     }
 
-    /**
-     * The left edge has the system back gesture, and claiming the pointer does
-     * not prevent it: the platform decides before this view gets the events. So
-     * the toolbar's box is excluded from system gestures, and updated every time
-     * it moves, which is why this runs on the change notification rather than
-     * on layout. Collapsed, the box is the handle alone: excluding the whole
-     * column's strip would keep taking the back gesture away from desktop the
-     * toolbar is not covering.
-     */
+    private void dismissSessionMenu() {
+        if (sessionMenu != null) {
+            sessionMenu.dismiss();
+            sessionMenu = null;
+            toolbar.setActive(MENU, false);
+        }
+    }
+
+    private void cycleShortcutKeyboard() {
+        if (backend.viewOnly()) {
+            return;
+        }
+        if (!shortcutKeyboardVisible()) {
+            setShortcutKeyboardVisible(true);
+        } else if (!shortcutKeyboardPinned) {
+            shortcutKeyboardPinned = true;
+            syncToolbarState();
+        } else {
+            setShortcutKeyboardVisible(false);
+        }
+    }
+
+    private void setShortcutKeyboardVisible(boolean visible) {
+        shortcutKeyboardPinned = false;
+        softInput.setKeyboardVisible(false);
+        fullKeyboard.setVisible(visible);
+    }
+
+    private boolean shortcutKeyboardVisible() {
+        return fullKeyboard.visible() || keyboard.visible();
+    }
+
+    @Override
+    public void toolbarMoved(float x, float y) {
+        AppSettings.setToolbarPosition(getContext(), x, y);
+    }
+
+    /** Let the desktop receive side-edge touches that Android allows games and apps to claim. */
     private void applyGestureExclusion() {
-        exclusions.clear();
-        if (toolbar.visible() && toolbar.expanded()) {
-            exclusion.set((int) toolbar.left(), (int) toolbar.top(),
-                    (int) Math.ceil(toolbar.right()),
-                    (int) Math.ceil(toolbar.bottom()));
-            exclusions.add(exclusion);
-        } else if (toolbar.visible() && toolbar.handle() != null) {
-            final Toolbar.Bounds handle = toolbar.handle();
-            exclusion.set((int) handle.left(), (int) handle.top(),
-                    (int) Math.ceil(handle.right()), (int) Math.ceil(handle.bottom()));
-            exclusions.add(exclusion);
+        final List<Rect> exclusions = new ArrayList<>(3);
+        if (toolbar.visible() && !toolbar.items().isEmpty()) {
+            exclusions.add(new Rect((int) toolbar.left(), (int) toolbar.top(),
+                    (int) Math.ceil(toolbar.right()), (int) Math.ceil(toolbar.bottom())));
+        }
+        if (externalW == 0 && AppSettings.immersive(getContext())) {
+            final int width = getWidth();
+            final int top = mandatoryGestures.top;
+            final int bottom = getHeight() - Math.max(mandatoryGestures.bottom, softInput.imeHeight());
+            if (width > 0 && bottom > top) {
+                if (systemGestures.left > mandatoryGestures.left) {
+                    exclusions.add(new Rect(mandatoryGestures.left, top,
+                            Math.min(width, systemGestures.left), bottom));
+                }
+                if (systemGestures.right > mandatoryGestures.right) {
+                    exclusions.add(new Rect(Math.max(0, width - systemGestures.right), top,
+                            width - mandatoryGestures.right, bottom));
+                }
+            }
         }
         setSystemGestureExclusionRects(exclusions);
     }
 
-    /**
-     * Apply the controls preference (toolbar, tap regions, or both), and the
-     * toolbar's state for the two toggles. Applied to a running session, since
-     * the choice is made in the first-frame dialog with the session underneath.
-     * Showing the toolbar starts it collapsed to its handle (see
-     * {@link Toolbar#setVisible}); re-applying while it is already shown does
-     * not collapse a column in use.
-     */
+    /** Apply the session's shortcut bar and tap region preferences. */
     public void applyControls() {
         final Context ctx = getContext();
         gestures.setRegions(AppSettings.regionsShown(ctx) ? tapRegions : null, this);
         toolbar.setVisible(AppSettings.toolbarShown(ctx));
         syncToolbarState();
+        applyGestureExclusion();
         invalidate();
     }
 
-    /**
-     * A view-only session gets a shorter toolbar rather than disabled buttons:
-     * information alone, since nothing that types or clicks is available. The
-     * keyboard and mouse buttons show whether their widget is visible, as the
-     * info bar shows an armed modifier.
-     */
     private void syncToolbarState() {
         if (toolbar == null) {
             return; // still constructing; the toolbar syncs when it exists
         }
-        // Filtered by name rather than picked by index, so the standard list
-        // can change without this silently offering the wrong buttons. On an
-        // external display the IME keyboard button goes (no phone IME there),
-        // but the floating mouse and full keyboard stay: they are drawn on
-        // the phone and are how a monitor session is driven by touch.
-        toolbar.setItems(Toolbar.standard().stream()
-                .filter(item -> backend.viewOnly()
-                        ? TapRegions.INFORMATION.equals(item.name())
-                        : externalW <= 0 || !TapRegions.KEYBOARD.equals(item.name()))
-                .toList());
-        toolbar.setActive(TapRegions.MOUSE, overlay.visible());
-        toolbar.setActive(TapRegions.KEYBOARD, keyboard.visible());
+        final boolean keyboardVisible = shortcutKeyboardVisible();
+        if (!keyboardVisible) {
+            shortcutKeyboardPinned = false;
+        }
+        if (backend.viewOnly()) {
+            toolbar.setItems(List.of(MENU_ITEM));
+        } else {
+            final String mouseIcon = mouseMode == MouseMode.TOUCH ? "touchscreen" : "mouse";
+            final String keyboardIcon = !keyboardVisible ? "keyboard_hidden"
+                    : shortcutKeyboardPinned ? "keyboard_pinned" : "keyboard";
+            toolbar.setItems(List.of(new Toolbar.Item(TapRegions.FLOATING_MOUSE, mouseIcon),
+                    new Toolbar.Item(TapRegions.KEYBOARD, keyboardIcon), MENU_ITEM));
+        }
+        toolbar.setActive(TapRegions.KEYBOARD, keyboardVisible);
         toolbar.setActive(TapRegions.FLOATING_MOUSE, floatingMouse.visible());
         toolbar.setActive(TapRegions.FULL_KEYBOARD, fullKeyboard.visible());
     }
@@ -1678,8 +2033,9 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      */
     public void optionsChanged() {
         if (backend.viewOnly()) {
+            dismissSessionMenu();
             softInput.hideAll();
-            floatingMouse.setVisible(false);
+            setMouseMode(MouseMode.TOUCH);
             fullKeyboard.setVisible(false);
         }
         syncToolbarState();
@@ -1693,18 +2049,22 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         c.drawColor(mirror != null ? 0xff000000 : emptyColor);
 
         if (mirror != null) {
+            final int desktopBottom = Math.max(0, getHeight() - keyboardViewportInset);
+            final int desktopClip = c.save();
+            c.clipRect(0, 0, getWidth(), desktopBottom);
             // Read the visible changed tiles on the drawing thread, because a
             // fetch must never queue behind connection work. Off-screen tiles
             // stay dirty until they are visible.
             mirror.update(backend,
                     viewport.toDesktopX(0), viewport.toDesktopY(0),
-                    viewport.toDesktopX(getWidth()), viewport.toDesktopY(getHeight()));
+                    viewport.toDesktopX(getWidth()), viewport.toDesktopY(desktopBottom));
             final int save = c.save();
             c.translate(viewport.originX(), viewport.originY());
             c.scale(viewport.getScale(), viewport.getScale());
             mirror.draw(c, bitmapPaint);
             c.restoreToCount(save);
             drawCursor(c);
+            c.restoreToCount(desktopClip);
             // Here rather than on the backend's frame notification, which is
             // also sent when the desktop size arrives, before there are any
             // pixels.
@@ -1743,29 +2103,24 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         }
     }
 
-    /**
-     * The remote cursor, capped at 32 logical pixels as in the original, with
-     * the hotspot already un-negated by the backend.
-     */
     private void drawCursor(Canvas c) {
-        if (cursor.isRelative()) {
-            // The position is unknown, and the far end already draws the cursor
-            // into the picture, so drawing one here would add a second, wrong
-            // pointer.
+        // Relative-pointer backends provide the cursor in the desktop image.
+        if (mouseMode != MouseMode.MOUSE || !floatingMouse.visible() || cursor.isRelative()) {
             return;
         }
-        // The server shape scales with the desktop as drawn: 1:1 on an
-        // external display (32 px, the native Windows cursor), and by the
-        // viewport scale on the phone. Scaling by cfg.density (the phone's
-        // ~3) made the cursor ~3x too large relative to the desktop content
-        // on both.
-        chrome.drawCursor(c, cursorShape, cursorHotX, cursorHotY,
-                cursor.screenX(), cursor.screenY(), bitmapPaint,
-                externalW > 0 ? 1.0f : viewport.getScale());
+        if (externalW <= 0) {
+            chrome.drawPointerArrow(c, floatingMouse.windowLeft(), floatingMouse.windowTop());
+        } else if (cursorShape == null || cursorShape.isRecycled()) {
+            chrome.drawPointerArrow(c, cursor.screenX(), cursor.screenY());
+        } else {
+            chrome.drawCursor(c, cursorShape, cursorHotX, cursorHotY, cursor.screenX(),
+                    cursor.screenY(), bitmapPaint, 1f);
+        }
     }
 
     /** Release the mirror's bitmaps. The backend outlives the view. */
     public void release() {
+        stopPointerReturn();
         if (mirror != null) {
             mirror.release();
             mirror = null;

@@ -48,10 +48,29 @@ public class FullKeyboardTest {
         throw new AssertionError("no key " + label);
     }
 
+    private static String display(FullKeyboard k, String label) {
+        return k.keys().stream().filter(b -> b.key().label().equals(label)).findFirst()
+                .map(b -> k.displayLabel(b.key())).orElseThrow();
+    }
+
     private static void tap(FullKeyboard k, int id, String label, long t) {
         final float[] p = centre(k, label);
         assertTrue(k.claimTouch(id, p[0], p[1], t));
         k.claimEnded(id, p[0], p[1], t + 50);
+    }
+
+    @Test
+    public void shortcutStripTouchesTheLetterRowsAndSendsNavigationKeys() {
+        final Sink sink = new Sink();
+        final FullKeyboard k = keyboard(sink);
+        final var shortcut = k.keys().getFirst();
+        final var letter = k.keys().stream().filter(b -> b.key().label().equals("q")).findFirst().orElseThrow();
+        assertEquals(shortcut.bottom(), letter.top(), 0.001f);
+        assertEquals(72f * FullKeyboard.SHORTCUT_SCALE, shortcut.height(), 0.001f);
+        tap(k, 0, "Home", 0);
+        tap(k, 0, "↓", 200);
+        assertTrue(sink.events.contains("down " + Keysym.HOME));
+        assertTrue(sink.events.contains("down " + Keysym.DOWN));
     }
 
     @Test
@@ -83,13 +102,16 @@ public class FullKeyboardTest {
     public void armedShiftAppliesToOneLetterThenReleases() {
         final Sink sink = new Sink();
         final FullKeyboard k = keyboard(sink);
+        assertEquals("a", display(k, "a"));
         tap(k, 0, "Shift", 0);
+        assertEquals("A", display(k, "a"));
         assertEquals(List.of("down " + Keysym.SHIFT_L), sink.events);
         tap(k, 0, "a", 200);
-        assertTrue(sink.events.contains("down " + (int) 'a'));
+        assertTrue(sink.events.contains("down " + (int) 'A'));
         // Shift released after the letter it armed for.
         assertEquals("up " + (KeySink.ID_FULL_KEYBOARD + indexOf(k, "Shift")),
                 sink.events.get(sink.events.size() - 1));
+        assertEquals("a", display(k, "a"));
     }
 
     @Test
@@ -101,7 +123,70 @@ public class FullKeyboardTest {
         tap(k, 1, "a", 100);
         k.claimEnded(0, shift[0], shift[1], 300);
         assertEquals("down " + Keysym.SHIFT_L, sink.events.get(0));
-        assertTrue(sink.events.contains("down " + (int) 'a'));
+        assertTrue(sink.events.contains("down " + (int) 'A'));
+    }
+
+    @Test
+    public void lockedAndExternalShiftMatchTheRenderedCaseAndOutput() {
+        final Sink sink = new Sink();
+        final FullKeyboard k = keyboard(sink);
+        tap(k, 0, "⇧", 0);
+        tap(k, 0, "⇧", 100);
+        tap(k, 0, "a", 250);
+        assertEquals("A", display(k, "a"));
+        assertTrue(sink.events.contains("down " + (int) 'A'));
+        tap(k, 0, "⇧", 1000);
+        assertEquals("a", display(k, "a"));
+        k.setExternalShiftHeld(true);
+        assertEquals("A", display(k, "a"));
+        sink.events.clear();
+        tap(k, 0, "a", 1300);
+        assertEquals("down " + (int) 'A', sink.events.getFirst());
+        k.setExternalShiftHeld(false);
+        assertEquals("a", display(k, "a"));
+    }
+
+    @Test
+    public void splitLayoutHasStaggeredRowsAndNumberPageWithoutLanguageSwitch() {
+        final Sink sink = new Sink();
+        final FullKeyboard k = keyboard(sink);
+        assertTrue(centre(k, "a")[0] > centre(k, "q")[0]);
+        assertTrue(centre(k, "p")[0] > centre(k, "l")[0]);
+        assertTrue(k.keys().stream().noneMatch(b -> b.key().label().equals("中/英")));
+        assertEquals(2, k.keys().stream().filter(b -> b.key().label().equals("Space")).count());
+        tap(k, 0, "123", 0);
+        assertTrue(sink.events.isEmpty());
+        tap(k, 0, "1", 200);
+        assertEquals("down " + (int) '1', sink.events.getFirst());
+        tap(k, 0, "ABC", 400);
+        assertEquals("q", display(k, "q"));
+        final var symbols = k.keys().stream().filter(b -> b.key().label().equals("符号"))
+                .findFirst().orElseThrow();
+        assertEquals(0f, symbols.left(), 0.001f);
+        sink.events.clear();
+        tap(k, 0, "符号", 600);
+        assertTrue(sink.events.isEmpty());
+        tap(k, 0, "+", 800);
+        assertEquals("down " + (int) '+', sink.events.getFirst());
+        tap(k, 0, "ABC", 1000);
+        assertEquals("q", display(k, "q"));
+    }
+
+    @Test
+    public void splitKeypadFillsTheOuterEdgesAndScalesBothDimensions() {
+        final FullKeyboard k = keyboard(new Sink());
+        final var q = k.keys().stream().filter(b -> b.key().label().equals("q")).findFirst().orElseThrow();
+        final var p = k.keys().stream().filter(b -> b.key().label().equals("p")).findFirst().orElseThrow();
+        final float previousGap = 1400 * 0.18f;
+        final float previousHalf = (1400 - previousGap) / 2f - 1400 * 0.042f;
+        assertEquals(1400 * 0.14f, k.gapPx(), 0.001f);
+        assertEquals(0f, q.left(), 0.001f);
+        assertEquals(1400f, p.right(), 0.001f);
+        assertTrue(q.width() > (1400 - previousGap) / 2f / 5.6f);
+        assertEquals(q.width() / (previousHalf / 5.6f), q.height() / 100f, 0.001f);
+        assertTrue(k.claimTouch(0, 1, q.centreY(), 0));
+        k.claimEnded(0, 1, q.centreY(), 50);
+        assertTrue(k.claimTouch(0, 1399, p.centreY(), 100));
     }
 
     @Test
@@ -118,6 +203,7 @@ public class FullKeyboardTest {
         final float[] q = centre(k, "q");
         assertTrue(k.claimTouch(0, q[0], q[1], 0));
         k.claimMoved(0, q[0], q[1] - 80, 50);
+        assertTrue(sink.events.isEmpty());
         k.claimEnded(0, q[0], q[1] - 80, 100);
         assertEquals("down " + (int) '1', sink.events.get(0));
         sink.events.clear();
@@ -127,7 +213,6 @@ public class FullKeyboardTest {
         sink.events.clear();
         final float[] a = centre(k, "a");
         assertTrue(k.claimTouch(0, a[0], a[1], 400));
-        k.claimMoved(0, a[0], a[1] - 80, 450);
         k.claimEnded(0, a[0], a[1] - 80, 500);
         assertEquals("down " + (int) '~', sink.events.get(0));
     }

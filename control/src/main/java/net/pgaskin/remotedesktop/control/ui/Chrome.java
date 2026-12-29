@@ -4,13 +4,11 @@
 package net.pgaskin.remotedesktop.control.ui;
 
 import android.graphics.Canvas;
-import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.Shader;
 
 import net.pgaskin.remotedesktop.control.input.Config;
 import net.pgaskin.remotedesktop.control.input.ExtensionKeyboard;
@@ -213,227 +211,171 @@ public final class Chrome {
      * segment meets the next with matching tangents, so there is no corner
      * for the eye to catch on.
      */
-    private void mouseSilhouette(float l, float t, float r, float b) {
-        final float w = r - l, h = b - t, cx = (l + r) / 2f;
-        path.reset();
-        path.moveTo(cx, t + h * 0.008f);
-        // Right shoulder sweeping out to the widest point.
-        path.cubicTo(cx + w * 0.30f, t + h * 0.012f,
-                r - w * 0.045f, t + h * 0.16f,
-                r - w * 0.008f, t + h * 0.42f);
-        // Right flank easing into the base.
-        path.cubicTo(r + w * 0.012f, t + h * 0.66f,
-                r - w * 0.07f, b - h * 0.10f,
-                cx + w * 0.26f, b - h * 0.022f);
-        // The base itself, a shallow arc, not a line.
-        path.cubicTo(cx + w * 0.12f, b + h * 0.004f,
-                cx - w * 0.12f, b + h * 0.004f,
-                cx - w * 0.26f, b - h * 0.022f);
-        path.cubicTo(l + w * 0.07f, b - h * 0.10f,
-                l - w * 0.012f, t + h * 0.66f,
-                l + w * 0.008f, t + h * 0.42f);
-        path.cubicTo(l + w * 0.045f, t + h * 0.16f,
-                cx - w * 0.30f, t + h * 0.012f,
-                cx, t + h * 0.008f);
-        path.close();
-    }
-
-    /** The translucent floating window, in surface coordinates. */
+    /** Draw the two button panels, center wheel and lower drag pad separately. */
     public void drawFloatingMouse(Canvas c, FloatingMouse mouse) {
         if (!mouse.visible() || mouse.windowRight() <= mouse.windowLeft()) {
             return;
         }
-        final float l = mouse.windowLeft(), t = mouse.windowTop();
-        final float r = mouse.windowRight(), b = mouse.windowBottom();
-        final float w = r - l, h = b - t, cx = (l + r) / 2f;
-        mouseSilhouette(l, t, r, b);
-        // A soft top-light gradient instead of a flat fill: the shell of a
-        // real mouse is curved, and flat translucent grey reads as a panel.
-        panel.setShader(new LinearGradient(cx, t, cx, b,
-                0x8c2a3442, 0x660b0f14, Shader.TileMode.CLAMP));
-        c.drawPath(path, panel);
-        panel.setShader(null);
+        final float w = mouse.windowRight() - mouse.windowLeft();
+        final float h = mouse.windowBottom() - mouse.windowTop();
         final int save = c.save();
-        c.clipPath(path);
-        for (FloatingMouse.Bounds part : mouse.parts()) {
-            // A body long press lights the right button it just clicked.
-            final boolean down = mouse.pressed(part.part())
-                    || (part.part() == FloatingMouse.Part.RIGHT
-                            && mouse.longPressRightActive());
-            box.set(part.left(), part.top(), part.right(), part.bottom());
-            switch (part.part()) {
-                case LEFT, RIGHT -> {
-                    panel.setColor(down ? 0x99ffffff : 0x26ffffff);
-                    c.drawRect(box, panel);
-                }
-                case BODY -> {
-                    panel.setColor(down ? 0x33ffffff : 0x14ffffff);
-                    c.drawRect(box, panel);
-                }
-                default -> {
-                }
-            }
-        }
-        // Seams: between the buttons, and where buttons meet the body. Drawn
-        // as soft strokes, not filled bars: a hairline of light with round
-        // ends, and the button/body boundary bowed like the shell seam on a
-        // real mouse rather than ruled straight across.
-        final FloatingMouse.Bounds left = mouse.bounds(FloatingMouse.Part.LEFT);
-        if (left != null) {
-            marker.setColor(0x40ffffff);
-            marker.setStrokeWidth(cfg.dp(1));
-            marker.setStrokeCap(Paint.Cap.ROUND);
-            c.drawLine(cx, t + h * 0.03f, cx, left.bottom() - h * 0.015f, marker);
-            path.rewind();
-            path.moveTo(l + w * 0.04f, left.bottom() - h * 0.035f);
-            path.quadTo(cx, left.bottom() + h * 0.045f,
-                    r - w * 0.04f, left.bottom() - h * 0.035f);
-            c.drawPath(path, marker);
-            marker.setStrokeCap(Paint.Cap.BUTT);
-            // Restore the silhouette for the outline below.
-            mouseSilhouette(l, t, r, b);
-        }
-        c.restoreToCount(save);
-        if (mouse.longPressRightActive()) {
-            // Ripple ring where the long press fired, until the finger lifts.
-            marker.setColor(0xffffffff);
-            marker.setStrokeWidth(cfg.dp(2));
-            c.drawCircle(mouse.longPressX(), mouse.longPressY(), cfg.dp(14), marker);
-            marker.setStrokeWidth(1f);
-        }
-        marker.setColor(0x66ffffff);
-        marker.setStrokeWidth(cfg.dp(1));
-        c.drawPath(path, marker);
-        marker.setStrokeWidth(1f);
-        // The wheel capsule, over the seam.
+        c.translate(mouse.windowLeft(), mouse.windowTop());
+        c.scale(w / 100f, h / 120f);
+
+        drawMouseButton(c, mouse.pressed(FloatingMouse.Part.LEFT));
+        final int flip = c.save();
+        c.translate(100, 0);
+        c.scale(-1, 1);
+        drawMouseButton(c, mouse.pressed(FloatingMouse.Part.RIGHT) || mouse.longPressRightActive());
+        c.restoreToCount(flip);
+
         final FloatingMouse.Bounds wheel = mouse.bounds(FloatingMouse.Part.WHEEL);
         if (wheel != null) {
-            box.set(wheel.left() + cfg.dp(1.5f), wheel.top(), wheel.right() - cfg.dp(1.5f),
-                    wheel.bottom());
-            panel.setColor(mouse.pressed(FloatingMouse.Part.WHEEL)
-                    ? 0xb3ffffff : 0x59ffffff);
-            c.drawRoundRect(box, box.width() / 2f, box.width() / 2f, panel);
-            marker.setColor(0x66ffffff);
-            c.drawRoundRect(box, box.width() / 2f, box.width() / 2f, marker);
-            panel.setColor(0x80000000);
-            for (int i = -1; i <= 1; i++) {
-                final float gy = wheel.centreY() + i * cfg.dp(5);
-                c.drawRoundRect(box.left + cfg.dp(3), gy,
-                        box.right - cfg.dp(3), gy + cfg.dp(1.2f),
-                        cfg.dp(0.6f), cfg.dp(0.6f), panel);
-            }
+            final float top = (wheel.top() - mouse.windowTop()) * 120f / h;
+            final float bottom = (wheel.bottom() - mouse.windowTop()) * 120f / h;
+            final float trackHeight = bottom - top;
+            box.set(42, top, 58, bottom);
+            panel.setColor(0xbb263443);
+            c.drawRoundRect(box, 8, 8, panel);
+            marker.setColor(0x99e2ebf3);
+            marker.setStrokeWidth(1.4f);
+            c.drawRoundRect(box, 8, 8, marker);
+
+            final boolean dragging = mouse.pressed(FloatingMouse.Part.WHEEL);
+            final float centre = (top + bottom) / 2f + mouse.wheelThumbOffset() * 120f / h;
+            final float halfThumb = trackHeight * 0.19f;
+            box.set(44.5f, centre - halfThumb, 55.5f, centre + halfThumb);
+            panel.setColor(dragging ? 0xffc4e0ff : 0xff91a5b7);
+            c.drawRoundRect(box, 5.5f, 5.5f, panel);
+            marker.setColor(0xaa35495e);
+            marker.setStrokeWidth(1f);
+            c.drawLine(47.5f, centre, 52.5f, centre, marker);
         }
-        final FloatingMouse.Bounds dismiss = mouse.bounds(FloatingMouse.Part.DISMISS);
-        if (dismiss != null) {
-            text.setTextSize(cfg.dp(10));
-            text.setTextAlign(Paint.Align.CENTER);
-            text.setColor(0x99ffffff);
-            c.drawText("✕", dismiss.centreX(), dismiss.centreY() + cfg.dp(3.5f), text);
-            text.setTextAlign(Paint.Align.LEFT);
-        }
+
+        path.rewind();
+        path.moveTo(5, 71);
+        path.quadTo(16, 69, 28, 66);
+        path.quadTo(33, 65, 39, 69);
+        path.quadTo(50, 76, 61, 69);
+        path.quadTo(67, 65, 72, 66);
+        path.quadTo(84, 69, 95, 71);
+        path.quadTo(98, 72, 97, 77);
+        path.cubicTo(94, 102, 76, 118, 50, 118);
+        path.cubicTo(24, 118, 6, 102, 3, 77);
+        path.quadTo(2, 72, 5, 71);
+        path.close();
+        drawMousePanel(c, mouse.pressed(FloatingMouse.Part.BODY));
+        final KeyIcons.Icon move = KeyIcons.of("mouse_move");
+        drawIcon(c, move, 40, 83, 20, 0xc7eef5ff);
+        c.restoreToCount(save);
+        marker.setStrokeWidth(1f);
         marker.setColor(0x66ffffff);
+    }
+
+    private void drawMouseButton(Canvas c, boolean pressed) {
+        path.rewind();
+        path.moveTo(41, 3);
+        path.cubicTo(18, 8, 3, 25, 3, 47);
+        path.lineTo(3, 60);
+        path.quadTo(3, 65, 8, 65);
+        path.lineTo(27, 61);
+        path.quadTo(33, 60, 33, 54);
+        path.lineTo(33, 35);
+        path.quadTo(33, 22, 43, 17);
+        path.quadTo(46, 15, 46, 12);
+        path.lineTo(46, 7);
+        path.quadTo(46, 2, 41, 3);
+        path.close();
+        drawMousePanel(c, pressed);
+    }
+
+    private void drawMousePanel(Canvas c, boolean pressed) {
+        panel.setColor(pressed ? 0xbb7e91a2 : 0x88404b56);
+        c.drawPath(path, panel);
+        marker.setStrokeWidth(1.4f);
+        marker.setColor(0x99e2ebf3);
+        c.drawPath(path, marker);
     }
 
     // ---- the full keyboard ---------------------------------------------------
 
-    /**
-     * The split QWERTY, translucent, in surface coordinates. Styled after a
-     * phone IME's split keyboard (Sogou's is the reference the user asked
-     * for): each half sits on its own faint rounded tray, keys are separate
-     * rounded caps with real gaps between them, a soft shadow under each
-     * cap and a light top edge, instead of a ruled grid of flush cells.
-     * Everything stays translucent so the desktop shows through, the thumb
-     * gap most of all: no tray crosses it.
-     */
+    /** A compact shortcut strip above two groups of QWERTY keys. */
     public void drawFullKeyboard(Canvas c, FullKeyboard keyboard) {
         if (!keyboard.visible()) {
             return;
         }
-        final java.util.List<FullKeyboard.Bounds> keys = keyboard.keys();
+        final var keys = keyboard.keys();
         if (keys.isEmpty()) {
             return;
         }
-        // The two trays: key extents split at the middle of the whole span,
-        // which is the thumb gap. Faint enough to read as a surface the caps
-        // rest on, not a panel covering the desktop.
-        float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE;
-        float minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        final float top = keys.getFirst().top();
+        final float stripBottom = keys.getFirst().bottom();
+        float right = 0, bottom = 0;
         for (FullKeyboard.Bounds b : keys) {
-            minX = Math.min(minX, b.left());
-            maxX = Math.max(maxX, b.right());
-            minY = Math.min(minY, b.top());
-            maxY = Math.max(maxY, b.bottom());
+            right = Math.max(right, b.right());
+            bottom = Math.max(bottom, b.bottom());
         }
-        final float mid = (minX + maxX) / 2f;
-        for (int half = 0; half < 2; half++) {
-            float hl = Float.MAX_VALUE, hr = -Float.MAX_VALUE;
-            for (FullKeyboard.Bounds b : keys) {
-                if ((b.centreX() < mid) == (half == 0)) {
-                    hl = Math.min(hl, b.left());
-                    hr = Math.max(hr, b.right());
-                }
-            }
-            if (hr <= hl) {
-                continue;
-            }
-            box.set(hl + cfg.dp(1), minY + cfg.dp(2), hr - cfg.dp(1), maxY - cfg.dp(1));
-            panel.setColor(0x33151a20);
-            c.drawRoundRect(box, cfg.dp(18), cfg.dp(18), panel);
-            marker.setColor(0x1affffff);
-            c.drawRoundRect(box, cfg.dp(18), cfg.dp(18), marker);
-        }
+
+        panel.setColor(0xff17191e);
+        c.drawRect(0, top, right, bottom, panel);
+        panel.setColor(0xff20242c);
+        c.drawRect(0, top, right, stripBottom, panel);
+
+        text.setTextAlign(Paint.Align.CENTER);
+        final float keypadScale = keyboard.keypadScale();
         for (FullKeyboard.Bounds b : keys) {
-            // Cap inset: the gap between caps is what breaks the grid feel,
-            // wider horizontally than the old 2 dp all round.
-            box.set(b.left() + cfg.dp(3), b.top() + cfg.dp(3.5f),
-                    b.right() - cfg.dp(3), b.bottom() - cfg.dp(3.5f));
-            final float radius = Math.min(box.width(), box.height()) * 0.24f;
+            final boolean shortcut = b.top() == top;
+            final float scale = shortcut ? FullKeyboard.SHORTCUT_SCALE : keypadScale;
+            final float paddingX = Math.min(cfg.dp(3) * scale, b.width() * 0.10f);
+            final float paddingY = Math.min(cfg.dp(3) * scale, b.height() * 0.12f);
+            final float leftPadding = !shortcut && b.left() < 0.01f ? 0f : paddingX;
+            final float rightPadding = !shortcut && right - b.right() < 0.01f ? 0f : paddingX;
+            box.set(b.left() + leftPadding, b.top() + paddingY,
+                    b.right() - rightPadding, b.bottom() - paddingY);
+            final float radius = cfg.dp(shortcut ? 5 : 8) * scale;
             final ExtensionKeyboard.Sticky sticky = keyboard.sticky(b.key());
-            final boolean down = keyboard.pressed(b.key());
             final boolean swiped = keyboard.swiped(b.key());
-            // Soft shadow under the cap, offset down; a pressed cap sits
-            // flatter, so its shadow nearly vanishes.
-            panel.setColor(down ? 0x1a000000 : 0x40000000);
-            c.drawRoundRect(box.left, box.top + cfg.dp(down ? 0.5f : 2),
-                    box.right, box.bottom + cfg.dp(down ? 0.5f : 2),
-                    radius, radius, panel);
-            panel.setColor(down ? 0xa6ffffff
-                    : sticky == ExtensionKeyboard.Sticky.LOCKED ? 0x8cffffff
-                    : sticky == ExtensionKeyboard.Sticky.ONESHOT ? 0x73ffffff
-                    : 0x662a3340);
+            final boolean down = keyboard.pressed(b.key());
+            panel.setColor(down ? 0xff52657c : sticky != ExtensionKeyboard.Sticky.OFF
+                    ? 0xff38546d : shortcut ? 0xff272c35 : 0xff2d3138);
             c.drawRoundRect(box, radius, radius, panel);
-            // Light top edge: the bevel that makes a cap read as a cap.
-            marker.setColor(down ? 0x33ffffff : 0x40ffffff);
-            marker.setStrokeWidth(cfg.dp(1));
-            path.rewind();
-            path.moveTo(box.left + radius, box.top + cfg.dp(0.5f));
-            path.lineTo(box.right - radius, box.top + cfg.dp(0.5f));
-            c.drawPath(path, marker);
-            marker.setStrokeWidth(1f);
-            // Swipe-up character, small at the top of the key; it lights up
-            // once the finger has armed it.
+
+            final float cx = b.centreX();
+            final float mainY = b.centreY() + (b.swipeLabel() == null ? 0 : b.height() * 0.10f);
             if (b.swipeLabel() != null) {
-                text.setTextSize(cfg.dp(9));
-                text.setTextAlign(Paint.Align.CENTER);
-                text.setColor(swiped ? 0xffffffff : 0x80ffffff);
-                c.drawText(b.swipeLabel(), b.centreX(), b.top() + cfg.dp(13), text);
-                text.setTextAlign(Paint.Align.LEFT);
+                text.setTextSize(Math.min(cfg.dp(9) * scale, b.height() * 0.20f));
+                text.setColor(swiped ? 0xffd7edff : 0xffaab5c3);
+                c.drawText(b.swipeLabel(), cx, b.top() + b.height() * 0.28f, text);
             }
-            keyPaint.setColor(sticky == ExtensionKeyboard.Sticky.OFF && !swiped
-                    ? 0xe6ffffff : 0xffffffff);
-            final String label = b.key().label().length() == 1
-                    ? b.key().label().toUpperCase() : b.key().label();
-            c.drawText(label, b.centreX(),
-                    b.centreY() + cfg.dp(b.swipeLabel() != null ? 10f : 4.5f), keyPaint);
+
+            final String icon = b.key().icon() != null ? b.key().icon() : switch (b.key().label()) {
+                case "⌫" -> "backspace";
+                case "↑" -> "arrow_up";
+                case "↓" -> "arrow_down";
+                case "←" -> "arrow_left";
+                case "→" -> "arrow_right";
+                default -> null;
+            };
+            if (icon != null) {
+                final float size = Math.min(cfg.dp(20) * scale, Math.min(box.width(), box.height()) * 0.60f);
+                drawToolbarIcon(c, icon, cx - size / 2, mainY - size / 2, size, 0xffeef1f6);
+            } else {
+                final String display = keyboard.displayLabel(b.key());
+                text.setColor(0xffeef1f6);
+                text.setTextSize(Math.min(cfg.dp(shortcut ? 13 : 20) * scale, box.height() * 0.56f));
+                final float measured = text.measureText(display);
+                if (measured > box.width() * 0.88f && box.width() > 0) {
+                    text.setTextSize(text.getTextSize() * box.width() * 0.88f / measured);
+                }
+                c.drawText(display, cx, mainY - (text.ascent() + text.descent()) / 2, text);
+            }
             if (sticky == ExtensionKeyboard.Sticky.LOCKED) {
-                final float half = keyPaint.measureText(label) / 2;
-                panel.setColor(0xffffffff);
-                c.drawRoundRect(b.centreX() - half, b.centreY() + cfg.dp(14),
-                        b.centreX() + half, b.centreY() + cfg.dp(15.2f),
-                        cfg.dp(0.6f), cfg.dp(0.6f), panel);
+                panel.setColor(0xffc0dcf8);
+                c.drawRoundRect(cx - cfg.dp(5), box.bottom - cfg.dp(3),
+                        cx + cfg.dp(5), box.bottom - cfg.dp(1.5f), cfg.dp(1), cfg.dp(1), panel);
             }
         }
-        marker.setColor(0x66ffffff);
+        text.setTextAlign(Paint.Align.LEFT);
     }
 
     // ---- the extension keyboard --------------------------------------------
@@ -624,41 +566,17 @@ public final class Chrome {
         if (!toolbar.visible() || toolbar.items().isEmpty()) {
             return false;
         }
-        if (!toolbar.expanded()) {
+        if (!toolbar.floating() && !toolbar.expanded()) {
             drawToolbarHandle(c, toolbar, viewWidth, viewHeight);
             return false;
+        }
+        if (toolbar.floating()) {
+            return drawFloatingShortcuts(c, toolbar);
         }
         final float fade = toolbar.touched() ? 1f
                 : barFade(toolbar.left(), toolbar.top(), toolbar.right(), toolbar.bottom(),
                         cursorX, cursorY);
-
-        // Fainter than the info bar, which is a readout with nothing behind it:
-        // this covers 200 dp of the picture, and what it has to do is be
-        // findable rather than be looked at.
-        final float l = toolbar.left(), top = toolbar.top();
-        final float r = toolbar.right(), bottom = toolbar.bottom();
-        final float radius = cfg.dp(8);
-        box.set(l, top, r, bottom);
-        panel.setColor(alpha(0x8c0b0f14, fade));
-        edged(box, radius, l, 0, viewWidth, viewHeight);
-        c.drawPath(path, panel);
-
-        // An outline on three sides: at this opacity the panel's own edge is
-        // lost against a dark picture, and the left one is against the side of
-        // the screen, where a line reads as a sliver of something rather than as
-        // the edge of this.
-        path.rewind();
-        path.moveTo(l, top);
-        path.lineTo(r - radius, top);
-        box.set(r - 2 * radius, top, r, top + 2 * radius);
-        path.arcTo(box, 270, 90);
-        path.lineTo(r, bottom - radius);
-        box.set(r - 2 * radius, bottom - 2 * radius, r, bottom);
-        path.arcTo(box, 0, 90);
-        path.lineTo(l, bottom);
-        marker.setColor(alpha(0x33ffffff, fade));
-        c.drawPath(path, marker);
-        marker.setColor(0x66ffffff);
+        drawEdgeToolbarBackground(c, toolbar, viewWidth, viewHeight, fade);
 
         boolean animating = false;
         final float icon = cfg.dp(22);
@@ -689,6 +607,68 @@ public final class Chrome {
             }
         }
         return animating;
+    }
+
+    private boolean drawFloatingShortcuts(Canvas c, Toolbar toolbar) {
+        box.set(toolbar.left(), toolbar.top(), toolbar.right(), toolbar.bottom());
+        panel.setColor(0x990d1522);
+        c.drawRoundRect(box, cfg.dp(15), cfg.dp(15), panel);
+        boolean animating = false;
+        for (Toolbar.Bounds item : toolbar.items()) {
+            final float radius = Math.min(cfg.dp(15), Math.min(item.width(), item.height()) * 0.43f);
+            final boolean active = toolbar.active(item.item());
+            final boolean pressed = toolbar.pressedItem() == item.item();
+            panel.setColor(pressed ? 0xff49627e : active ? 0xe636506e : 0xd22b3443);
+            c.drawCircle(item.centreX(), item.centreY(), radius, panel);
+            final float icon = radius * 1.18f;
+            final int save = c.save();
+            path.rewind();
+            path.addCircle(item.centreX(), item.centreY(), radius, Path.Direction.CW);
+            c.clipPath(path);
+            animating |= drawRipple(c, item.item(), item.left(), item.top(), item.right(), item.bottom());
+            drawToolbarIcon(c, item.item().icon(), item.centreX() - icon / 2,
+                    item.centreY() - icon / 2, icon, 0xfff4f7fc);
+            c.restoreToCount(save);
+        }
+        return animating;
+    }
+
+    public void drawToolbarIcon(Canvas canvas, String id, float left, float top, float size, int color) {
+        final KeyIcons.Icon icon = KeyIcons.of(id);
+        if (icon != null) {
+            drawIcon(canvas, icon, left, top, size, color);
+        }
+    }
+
+    private void drawEdgeToolbarBackground(Canvas c, Toolbar toolbar, int viewWidth,
+                                           int viewHeight, float fade) {
+        // Fainter than the info bar, which is a readout with nothing behind it:
+        // this covers 200 dp of the picture, and what it has to do is be
+        // findable rather than be looked at.
+        final float l = toolbar.left(), top = toolbar.top();
+        final float r = toolbar.right(), bottom = toolbar.bottom();
+        final float radius = cfg.dp(8);
+        box.set(l, top, r, bottom);
+        panel.setColor(alpha(0x8c0b0f14, fade));
+        edged(box, radius, l, 0, viewWidth, viewHeight);
+        c.drawPath(path, panel);
+
+        // An outline on three sides: at this opacity the panel's own edge is
+        // lost against a dark picture, and the left one is against the side of
+        // the screen, where a line reads as a sliver of something rather than as
+        // the edge of this.
+        path.rewind();
+        path.moveTo(l, top);
+        path.lineTo(r - radius, top);
+        box.set(r - 2 * radius, top, r, top + 2 * radius);
+        path.arcTo(box, 270, 90);
+        path.lineTo(r, bottom - radius);
+        box.set(r - 2 * radius, bottom - 2 * radius, r, bottom);
+        path.arcTo(box, 0, 90);
+        path.lineTo(l, bottom);
+        marker.setColor(alpha(0x33ffffff, fade));
+        c.drawPath(path, marker);
+        marker.setColor(0x66ffffff);
     }
 
     /**
@@ -864,6 +844,24 @@ public final class Chrome {
     public void drawCursor(Canvas c, android.graphics.Bitmap shape, float hotX, float hotY,
                            float screenX, float screenY, Paint bitmapPaint) {
         drawCursor(c, shape, hotX, hotY, screenX, screenY, bitmapPaint, cfg.density);
+    }
+
+    public void drawPointerArrow(Canvas c, float x, float y) {
+        final float size = cfg.dp(14);
+        path.rewind();
+        path.moveTo(x, y);
+        path.lineTo(x + size * 0.7f, y + size * 0.63f);
+        path.lineTo(x + size * 0.38f, y + size * 0.62f);
+        path.lineTo(x + size * 0.51f, y + size * 0.93f);
+        path.lineTo(x + size * 0.34f, y + size);
+        path.lineTo(x + size * 0.21f, y + size * 0.68f);
+        path.lineTo(x, y + size * 0.9f);
+        path.close();
+        panel.setColor(0xfff4f8ff);
+        c.drawPath(path, panel);
+        marker.setColor(0xff263140);
+        c.drawPath(path, marker);
+        marker.setColor(0x66ffffff);
     }
 
     /**

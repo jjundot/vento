@@ -5,6 +5,7 @@ package net.pgaskin.remotedesktop.control;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Before;
@@ -66,6 +67,163 @@ public class ViewportTest {
         v.centreOn(2000, 1500, 2.0f);
         assertEquals(VIEW_W / 2f, v.toScreenX(2000), 1e-3);
         assertEquals(VIEW_H / 2f, v.toScreenY(1500), 1e-3);
+    }
+
+    @Test
+    public void pinchKeepsTheSameDesktopPixelUnderTheMovingMidpoint() {
+        v.centreOn(2000, 1500, 1.0f);
+        final float desktopX = v.toDesktopX(300);
+        final float desktopY = v.toDesktopY(220);
+
+        v.transform(300, 220, 360, 250, 1.5f);
+        assertEquals(1.5f, v.getScale(), 1e-3);
+        assertEquals(desktopX, v.toDesktopX(360), 1e-3);
+        assertEquals(desktopY, v.toDesktopY(250), 1e-3);
+    }
+
+    @Test
+    public void keyboardInsetRevealsTheBottomOfAZoomedDesktopAtTheSameScale() {
+        v.centreOn(1800, 1500, 1.25f);
+        final float left = v.originX();
+        v.setInsets(0, 0, 0, 300);
+        v.centreOn(v.focusX(), v.focusY());
+
+        v.revealDesktopBottom();
+
+        assertEquals(VIEW_H - 300f, v.toScreenY(FB_H), 0.001f);
+        assertEquals(1.25f, v.getScale(), 0.001f);
+        assertEquals(left, v.originX(), 0.001f);
+    }
+
+    @Test
+    public void initialFloatingMouseStartsBelowAndRightOfCentreInsideTheFittedDesktop() {
+        v.setDesktopSize(VIEW_W, 450);
+        v.centreOn(VIEW_W / 2f, 225, 1f);
+        final float width = 90, height = 110;
+        final float x = v.initialPointerX(20, VIEW_W - 30, width);
+        final float y = v.initialPointerY(10, VIEW_H - 50, height);
+        final float screenX = v.toScreenX(x), screenY = v.toScreenY(y);
+        assertTrue(screenX + width / 2f > VIEW_W / 2f);
+        assertTrue(screenY + height / 2f > VIEW_H / 2f);
+        assertTrue(screenX + width < VIEW_W - 30);
+        assertTrue(screenY + height < v.toScreenY(450));
+
+        final float originX = v.originX(), originY = v.originY();
+        v.reservePointerSpace(x, y, 20, 10, VIEW_W - 30, VIEW_H - 50, width, height);
+        assertEquals(originX, v.originX(), 0.001f);
+        assertEquals(originY, v.originY(), 0.001f);
+    }
+
+    @Test
+    public void virtualPointerTracksTravelAndWaitsForReleaseToRetractSpace() {
+        v.setDesktopSize(VIEW_W, VIEW_H);
+        v.centreOn(VIEW_W / 2f, VIEW_H / 2f, 1f);
+
+        v.reservePointerSpace(999, 799, 0, 0, VIEW_W, VIEW_H, 90, 110);
+        assertEquals(910f, v.toScreenX(999), 0.001f);
+        assertEquals(690f, v.toScreenY(799), 0.001f);
+
+        float x = v.dragPointerX(999, -44);
+        v.reservePointerSpace(x, 799, 0, 0, VIEW_W, VIEW_H, 90, 110);
+        assertNull(v.pointerReturn(x, 799));
+        assertEquals(866f, v.toScreenX(x), 0.001f);
+        assertEquals(-89f, v.originX(), 0.001f);
+
+        // Enough room relative to the phone screen, but still in the gap
+        // beside the shifted desktop.
+        x = v.dragPointerX(x, -1);
+        float y = v.dragPointerY(799, -55);
+        v.reservePointerSpace(x, y, 0, 0, VIEW_W, VIEW_H, 90, 110);
+        assertEquals(865f, v.toScreenX(x), 0.001f);
+        assertEquals(635f, v.toScreenY(y), 0.001f);
+        assertNull(v.pointerReturn(x, y));
+
+        // Clearing one axis cannot start the return while the mouse is
+        // still at the other inner edge.
+        x = v.dragPointerX(x, -89);
+        y = v.dragPointerY(y, 55);
+        v.reservePointerSpace(x, y, 0, 0, VIEW_W, VIEW_H, 90, 110);
+        assertNull(v.pointerReturn(x, y));
+
+        y = v.dragPointerY(y, -163);
+        v.reservePointerSpace(x, y, 0, 0, VIEW_W, VIEW_H, 90, 110);
+        assertNull(v.pointerReturn(x, y));
+        y = v.dragPointerY(y, -1);
+        v.reservePointerSpace(x, y, 0, 0, VIEW_W, VIEW_H, 90, 110);
+        assertEquals(-89f, v.originX(), 0.001f);
+        assertEquals(-109f, v.originY(), 0.001f);
+
+        final Viewport.PointerReturn motion = v.pointerReturn(x, y);
+        v.applyPointerReturn(motion, 0.5f);
+        assertEquals(-44.5f, v.originX(), 0.001f);
+        assertEquals(-54.5f, v.originY(), 0.001f);
+        assertEquals(820.5f, v.toScreenX(motion.xAt(0.5f)), 0.001f);
+        assertEquals(580.5f, v.toScreenY(motion.yAt(0.5f)), 0.001f);
+
+        v.applyPointerReturn(motion, 1f);
+        assertEquals(865f, v.toScreenX(motion.xAt(1f)), 0.001f);
+        assertEquals(635f, v.toScreenY(motion.yAt(1f)), 0.001f);
+        assertEquals(0f, v.originX(), 0.001f);
+        assertEquals(0f, v.originY(), 0.001f);
+    }
+
+    @Test
+    public void zoomedVirtualPointerReversesImmediatelyAfterReachingTheEdge() {
+        v.setPanMargins(0, 0, 30, 30);
+        v.centreOn(FB_W - VIEW_W / 4f, FB_H - VIEW_H / 4f, 2f);
+        final float normalX = v.originX();
+        final float normalY = v.originY();
+        float x = FB_W - 50, y = FB_H - 60;
+        v.reservePointerSpace(x, y, 0, 0, VIEW_W, VIEW_H, 90, 110);
+
+        x = v.dragPointerX(x, 8);
+        y = v.dragPointerY(y, 8);
+        v.reservePointerSpace(x, y, 0, 0, VIEW_W, VIEW_H, 90, 110);
+        assertEquals(908f, v.toScreenX(x), 0.001f);
+        assertEquals(688f, v.toScreenY(y), 0.001f);
+
+        x = v.dragPointerX(x, 120);
+        y = v.dragPointerY(y, 150);
+        v.reservePointerSpace(x, y, 0, 0, VIEW_W, VIEW_H, 90, 110);
+        assertEquals(910f, v.toScreenX(x), 0.001f);
+        assertEquals(690f, v.toScreenY(y), 0.001f);
+
+        x = v.dragPointerX(x, -3);
+        y = v.dragPointerY(y, -5);
+        v.reservePointerSpace(x, y, 0, 0, VIEW_W, VIEW_H, 90, 110);
+        assertEquals(907f, v.toScreenX(x), 0.001f);
+        assertEquals(685f, v.toScreenY(y), 0.001f);
+
+        x = v.dragPointerX(x, -180);
+        y = v.dragPointerY(y, -220);
+        v.reservePointerSpace(x, y, 0, 0, VIEW_W, VIEW_H, 90, 110);
+        assertEquals(727f, v.toScreenX(x), 0.001f);
+        assertEquals(465f, v.toScreenY(y), 0.001f);
+
+        final Viewport.PointerReturn motion = v.pointerReturn(x, y);
+        v.applyPointerReturn(motion, 1f);
+        assertEquals(x, motion.xAt(1f), 0.001f);
+        assertEquals(y, motion.yAt(1f), 0.001f);
+        assertEquals(normalX, v.originX(), 0.001f);
+        assertEquals(normalY, v.originY(), 0.001f);
+    }
+
+    @Test
+    public void virtualPointerCanFollowTheFingerIntoAvailableLetterboxSpace() {
+        v.setDesktopSize(VIEW_W, 500);
+        v.centreOn(VIEW_W / 2f, 250, 1f);
+        float y = 490;
+        v.reservePointerSpace(500, y, 0, 0, VIEW_W, VIEW_H, 90, 110);
+        assertEquals(640f, v.toScreenY(y), 0.001f);
+
+        y = v.dragPointerY(y, 30);
+        v.reservePointerSpace(500, y, 0, 0, VIEW_W, VIEW_H, 90, 110);
+        assertEquals(499f, y, 0.001f);
+        assertEquals(670f, v.toScreenY(y), 0.001f);
+
+        y = v.dragPointerY(y, -5);
+        v.reservePointerSpace(500, y, 0, 0, VIEW_W, VIEW_H, 90, 110);
+        assertEquals(665f, v.toScreenY(y), 0.001f);
     }
 
     @Test

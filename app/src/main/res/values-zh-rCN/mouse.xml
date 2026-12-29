@@ -1,0 +1,7 @@
+<resources>
+    <string name="session_shortcut_close">关闭菜单</string>
+    <string name="session_shortcut_switch_window">切换窗口</string>
+    <string name="session_shortcut_info">连接详情</string>
+    <string name="session_shortcut_system_keyboard">系统输入法</string>
+    <string name="session_disconnect">断开连接</string>
+</resources>

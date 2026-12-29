@@ -9,10 +9,12 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import net.pgaskin.remotedesktop.control.harness.FakeScheduler;
 import net.pgaskin.remotedesktop.control.harness.Harness;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -40,6 +42,64 @@ public class ToolbarTest {
     private static float[] button(Harness h, int i) {
         final Toolbar.Bounds b = h.toolbar.items().get(i);
         return new float[]{b.centreX(), b.centreY()};
+    }
+
+    @Test
+    public void floatingShortcutsStayVisibleAndDragInBothDirections() {
+        final FakeScheduler clock = new FakeScheduler();
+        final Toolbar toolbar = new Toolbar(Config.improved(1), clock, true);
+        toolbar.setViewSize(400, 600);
+        toolbar.setItems(List.of(new Toolbar.Item("mouse", "mouse"),
+                new Toolbar.Item("keyboard", "keyboard"), new Toolbar.Item("menu", "menu")));
+        toolbar.setVisible(true);
+        final List<String> actions = new ArrayList<>();
+        final List<Float> saved = new ArrayList<>();
+        toolbar.setListener(new Toolbar.Listener() {
+            @Override public void toolbarChanged() {}
+
+            @Override public void toolbarAction(String name) {
+                actions.add(name);
+            }
+
+            @Override public void toolbarMoved(float x, float y) {
+                saved.add(x);
+                saved.add(y);
+            }
+        });
+
+        assertEquals(3, toolbar.items().size());
+        assertEquals(200f, toolbar.items().get(1).centreX(), 0.001f);
+        assertEquals(300f, toolbar.items().get(1).centreY(), 0.001f);
+        assertTrue(toolbar.claimTouch(0, 200, 300, 0));
+        toolbar.claimMoved(0, 250, 230, 0);
+        toolbar.claimEnded(0, 250, 230, 0);
+        assertTrue(actions.isEmpty());
+        assertEquals(2, saved.size());
+        assertEquals(250f, toolbar.items().get(1).centreX(), 0.001f);
+        assertEquals(230f, toolbar.items().get(1).centreY(), 0.001f);
+
+        final Toolbar.Bounds menu = toolbar.items().get(2);
+        assertTrue(toolbar.claimTouch(0, menu.centreX(), menu.centreY(), 1));
+        toolbar.claimEnded(0, menu.centreX(), menu.centreY(), 1);
+        assertEquals(List.of("menu"), actions);
+        clock.advance(60_000);
+        assertFalse(toolbar.expanded());
+        assertEquals(3, toolbar.items().size());
+        assertEquals(250f, toolbar.items().get(1).centreX(), 0.001f);
+    }
+
+    @Test
+    public void bottomDockUsesOnlyTheCurrentBottomInset() {
+        final Toolbar toolbar = new Toolbar(Config.improved(1), new FakeScheduler(), true);
+        toolbar.setItems(List.of(new Toolbar.Item("menu", "menu")));
+        toolbar.setViewSize(400, 600);
+        toolbar.setPosition(0.5f, 1f);
+
+        assertEquals(600f, toolbar.bottom(), 0.001f);
+        toolbar.setInsets(0, 0, 0, 120);
+        assertEquals(480f, toolbar.bottom(), 0.001f);
+        toolbar.setInsets(0, 0, 0, 0);
+        assertEquals(600f, toolbar.bottom(), 0.001f);
     }
 
     // ---- the buttons -------------------------------------------------------

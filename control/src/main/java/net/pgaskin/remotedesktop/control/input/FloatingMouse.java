@@ -4,33 +4,15 @@
 package net.pgaskin.remotedesktop.control.input;
 
 /**
- * A floating virtual mouse: a translucent, mouse-shaped body whose top-left
- * corner is the remote cursor point. Dragging the body (or holding a button
- * and dragging) moves body and cursor together by the same travel, so the
- * arrow stays at the body's top-left; the body may be dragged off the right
- * and bottom edges so the arrow can reach them. The top is split into
- * left/right buttons with a wheel capsule between them (slide to scroll,
- * tap for middle click); the rest of the body is the drag surface (tap for
- * left click, still long press for right click). It is a
- * {@link TouchRouter.Claim} like {@link MouseOverlay}, which is the whole
- * point: a pointer landing in the window is claimed for its whole life, and
- * every pointer outside it keeps driving the desktop through the gesture
- * layer at the same time. The two are not modes.
+ * Floating mouse buttons, scroll wheel and drag surface. Claimed touches are
+ * routed here for their lifetime; the session handles touches outside the body.
  *
- * <p>Geometry is in <em>surface</em> pixels: the screen the window is drawn
- * on. In a secondary-display session that is the phone, while touches arrive
- * scaled into the monitor-sized desktop view, so claim coordinates are
- * divided by the touch scale the host sets ({@link #setSurfaceSize}) before
- * hit-testing. Motion deltas go back out multiplied by it, in the desktop
- * view's screen pixels, which is what {@link MouseSink} speaks.
+ * <p>In an absolute-pointer session the host projects the virtual pointer back
+ * onto the surface after a move. A relative-pointer session keeps the local
+ * body position and forwards movement deltas to the backend.
  *
- * <p>Position is the top-left corner as fractions of the surface and is
- * deliberately not clamped to [0, 1]: fractions above 1 or below 0 put the
- * body partly or wholly off screen, which is how the arrow reaches the
- * far edges. The host persists them as-is.
- *
- * <p>This class is the <em>model</em> and draws nothing: the view asks it for
- * {@link #parts()} and paints them.
+ * <p>Geometry is in pixels of the surface hosting the mouse. On a secondary
+ * display, {@link #setSurfaceSize} maps the phone and desktop coordinates.
  */
 public final class FloatingMouse implements TouchRouter.Claim {
 
@@ -46,8 +28,7 @@ public final class FloatingMouse implements TouchRouter.Claim {
         BODY(null),     // the drag surface below the buttons
         WHEEL(null),    // the wheel capsule between the buttons
         LEFT(Button.LEFT),
-        RIGHT(Button.RIGHT),
-        DISMISS(null);
+        RIGHT(Button.RIGHT);
 
         private final Button button;
 
@@ -89,7 +70,7 @@ public final class FloatingMouse implements TouchRouter.Claim {
 
     private int surfaceW, surfaceH;
     private float touchScaleX = 1f, touchScaleY = 1f;
-    private boolean visible;
+    private boolean visible, anchored;
 
     // Window position as fractions of the surface, so it survives rotation
     // and a fold/unfold; the host persists them.
@@ -139,6 +120,9 @@ public final class FloatingMouse implements TouchRouter.Claim {
 
     // Wheel: accumulated travel, one click per wheelStepPx.
     private float wheelAccum;
+    private float wheelThumbOffset;
+    private static final float WHEEL_TOP = 0.18f;
+    private static final float WHEEL_BOTTOM = 0.49f;
     private final boolean[] ptrWheelScrolled = new boolean[TouchFrame.MAX_POINTERS];
 
     public FloatingMouse(Config cfg, MouseSink sink, Scheduler scheduler) {
@@ -168,8 +152,13 @@ public final class FloatingMouse implements TouchRouter.Claim {
         changed();
     }
 
+    /** The host projects the desktop pointer back onto this surface as it moves. */
+    public void setAnchored(boolean anchored) {
+        this.anchored = anchored;
+    }
+
     public void setPosition(float fractionX, float fractionY) {
-        // Not clamped: off-screen fractions are the point (see class doc).
+        // Stored positions may come from a relative-pointer session.
         if (Float.isFinite(fractionX) && Float.isFinite(fractionY)) {
             this.fractionX = fractionX;
             this.fractionY = fractionY;
@@ -180,13 +169,13 @@ public final class FloatingMouse implements TouchRouter.Claim {
 
     /**
      * Put the top-left corner on a surface point: the host syncing the body
-     * to the remote cursor after something else moved it. Ignored while the
-     * body itself is being dragged (it is driving the cursor then).
+     * to the virtual pointer after it moves. In relative mode an active drag
+     * owns the local body position.
      *
      * @return whether the body moved
      */
     public boolean syncTopLeftTo(float x, float y) {
-        if (surfaceW <= 0 || surfaceH <= 0 || bodyDragging
+        if (surfaceW <= 0 || surfaceH <= 0 || (bodyDragging && !anchored)
                 || !Float.isFinite(x) || !Float.isFinite(y)) {
             return false;
         }
@@ -232,6 +221,11 @@ public final class FloatingMouse implements TouchRouter.Claim {
         changed();
     }
 
+    /** Scroll wheel thumb displacement in surface pixels. */
+    public float wheelThumbOffset() {
+        return wheelThumbOffset;
+    }
+
     public int heldMask() {
         return heldMask;
     }
@@ -275,7 +269,7 @@ public final class FloatingMouse implements TouchRouter.Claim {
         // size it first shipped at (190x300 dp covered too much desktop);
         // the parts below scale with it.
         winW = Math.min(cfg.dp(95), surfaceW * 0.36f);
-        winH = Math.min(cfg.dp(150), surfaceH * 0.34f);
+        winH = Math.min(winW * 1.23f, surfaceH * 0.34f);
         // No clamping to the surface: the body may sit off screen.
         winLeft = fractionX * surfaceW;
         winTop = fractionY * surfaceH;
@@ -288,20 +282,16 @@ public final class FloatingMouse implements TouchRouter.Claim {
             return out;
         }
         final float cx = winLeft + winW / 2f;
-        final float buttonBottom = winTop + winH * 0.40f;
-        final float wheelHalf = cfg.dp(8.5f);
+        final float buttonBottom = winTop + winH * 0.53f;
+        final float wheelHalf = winW * 0.085f;
         out.add(new Bounds(Part.BODY, winLeft, buttonBottom,
                 winLeft + winW, winTop + winH));
         out.add(new Bounds(Part.LEFT, winLeft, winTop, cx, buttonBottom));
         out.add(new Bounds(Part.RIGHT, cx, winTop, winLeft + winW, buttonBottom));
         // The wheel capsule straddles the button/body boundary, as on a mouse.
-        out.add(new Bounds(Part.WHEEL, cx - wheelHalf, winTop + cfg.dp(15),
-                cx + wheelHalf, winTop + winH * 0.52f));
-        // Not quite halved: a 15 dp dismiss is not a finger target, and the
-        // toolbar toggle is the other way out, not the only one.
-        final float d = cfg.dp(20);
-        out.add(new Bounds(Part.DISMISS, winLeft + winW - d, winTop,
-                winLeft + winW, winTop + d));
+        out.add(new Bounds(Part.WHEEL, cx - wheelHalf, winTop + winH * WHEEL_TOP,
+                cx + wheelHalf, winTop + winH * WHEEL_BOTTOM));
+
         return out;
     }
 
@@ -356,13 +346,13 @@ public final class FloatingMouse implements TouchRouter.Claim {
             if (!b.contains(sx, sy)) {
                 continue;
             }
-            // Body parts follow the silhouette; wheel/dismiss are
-            // small targets of their own and keep their rectangles.
+            // Body parts follow the silhouette; the wheel is
+            // a small target of its own.
             if ((b.part() == Part.BODY || b.part() == Part.LEFT
                     || b.part() == Part.RIGHT) && !insideShape(sx, sy)) {
                 continue;
             }
-            hit = b.part(); // later parts (dismiss) win over earlier
+            hit = b.part(); // the wheel wins over the body and buttons
         }
         if (hit == null) {
             return false;
@@ -426,6 +416,8 @@ public final class FloatingMouse implements TouchRouter.Claim {
                 }
             }
             case WHEEL -> {
+                final float limit = winH * (WHEEL_BOTTOM - WHEEL_TOP) * 0.25f;
+                wheelThumbOffset = Math.max(-limit, Math.min(limit, wheelThumbOffset + dy));
                 wheelAccum += dy;
                 final float step = Math.max(1f, cfg.wheelStepPx);
                 while (wheelAccum >= step) {
@@ -445,20 +437,14 @@ public final class FloatingMouse implements TouchRouter.Claim {
         changed();
     }
 
-    /**
-     * Move body and cursor by the same travel: the body by finger travel
-     * times the speed coefficient in surface pixels, the cursor by that in
-     * desktop-view pixels, so the top-left corner stays on the arrow.
-     * Neither is clamped to the surface.
-     */
+    /** Track the finger's travel in surface pixels, converted to view pixels for the host. */
     private void dragBodyBy(float dx, float dy) {
-        if (surfaceW > 0 && surfaceH > 0) {
-            fractionX += dx * cfg.floatingMouseSpeed / surfaceW;
-            fractionY += dy * cfg.floatingMouseSpeed / surfaceH;
+        if (!anchored && surfaceW > 0 && surfaceH > 0) {
+            fractionX += dx / surfaceW;
+            fractionY += dy / surfaceH;
             layout();
         }
-        sink.mouseMove(dx * touchScaleX * cfg.floatingMouseSpeed,
-                dy * touchScaleY * cfg.floatingMouseSpeed);
+        sink.mouseMove(dx * touchScaleX, dy * touchScaleY);
     }
 
     @Override
@@ -471,6 +457,9 @@ public final class FloatingMouse implements TouchRouter.Claim {
         final float sx = x / touchScaleX, sy = y / touchScaleY;
         final boolean wheelScrolled = ptrWheelScrolled[i];
         final boolean wasDragPtr = id == dragPtrId;
+        if (wasDragPtr && dragMoved && (sx != ptrLastX[i] || sy != ptrLastY[i])) {
+            dragBodyBy(sx - ptrLastX[i], sy - ptrLastY[i]);
+        }
         final boolean tap = !dragMoved && t - ptrDownT[i] <= 300
                 && Math.abs(sx - ptrDownX[i]) <= cfg.dp(10)
                 && Math.abs(sy - ptrDownY[i]) <= cfg.dp(10);
@@ -488,18 +477,15 @@ public final class FloatingMouse implements TouchRouter.Claim {
                     click(Button.LEFT);
                 }
             }
-            case DISMISS -> {
-                final Bounds b = bounds(Part.DISMISS);
-                if (b != null && b.contains(sx, sy)) {
-                    setVisible(false);
-                }
-            }
             case WHEEL -> {
                 // A tap on the wheel is the middle button; a slide scrolled.
                 if (tap && !wheelScrolled) {
                     click(Button.MIDDLE);
                 }
                 wheelAccum = 0;
+                if (!pressed(Part.WHEEL)) {
+                    wheelThumbOffset = 0;
+                }
             }
         }
         if (wasDragPtr && dragMoved && listener != null) {
@@ -564,6 +550,7 @@ public final class FloatingMouse implements TouchRouter.Claim {
         bodyDragging = false;
         bodyLongPressFired = false;
         wheelAccum = 0;
+        wheelThumbOffset = 0;
         if (heldMask != 0) {
             final int m = heldMask;
             heldMask = 0;

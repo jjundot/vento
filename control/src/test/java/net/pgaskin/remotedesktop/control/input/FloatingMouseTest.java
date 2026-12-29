@@ -64,13 +64,12 @@ public class FloatingMouseTest {
         final float beforeX = m.windowLeft(), beforeY = m.windowTop();
         assertTrue(m.claimTouch(0, body[0], body[1], 0));
         m.claimMoved(0, body[0] + 50, body[1] + 25, 50);
-        // Speed 1.6: cursor travel 80x40, and the body travels the same so
-        // its top-left corner stays on the arrow.
-        assertEquals(List.of("move 80.0,40.0"), sink.events);
-        assertEquals(beforeX + 80, m.windowLeft(), 0.01f);
-        assertEquals(beforeY + 40, m.windowTop(), 0.01f);
+        // The body and cursor both travel the same distance as the finger.
+        assertEquals(List.of("move 50.0,25.0"), sink.events);
+        assertEquals(beforeX + 50, m.windowLeft(), 0.01f);
+        assertEquals(beforeY + 25, m.windowTop(), 0.01f);
         m.claimEnded(0, body[0] + 50, body[1] + 25, 100);
-        assertEquals(List.of("move 80.0,40.0"), sink.events);
+        assertEquals(List.of("move 50.0,25.0"), sink.events);
 
         sink.events.clear();
         final float[] body2 = centre(m, FloatingMouse.Part.BODY);
@@ -110,8 +109,8 @@ public class FloatingMouseTest {
         m.setPosition(0.9f, 0.9f);
         final float[] body = centre(m, FloatingMouse.Part.BODY);
         assertTrue(m.claimTouch(0, body[0], body[1], 0));
-        m.claimMoved(0, body[0] + 200, body[1] + 200, 50);
-        m.claimEnded(0, body[0] + 200, body[1] + 200, 100);
+        m.claimMoved(0, body[0] + 200, body[1] + 300, 50);
+        m.claimEnded(0, body[0] + 200, body[1] + 300, 100);
         assertTrue(m.fractionX() > 1f);
         assertTrue(m.fractionY() > 1f);
         assertEquals(m.fractionX(), moved[0], 0.001f);
@@ -172,11 +171,11 @@ public class FloatingMouseTest {
         // Crossing the threshold cancels the pending right click and emits
         // the travel accumulated since the finger landed.
         m.claimMoved(0, body[0] + 50, body[1] + 25, 200);
-        assertEquals(List.of("move 80.0,40.0"), sink.events);
-        assertEquals(beforeX + 80, m.windowLeft(), 0.01f);
+        assertEquals(List.of("move 50.0,25.0"), sink.events);
+        assertEquals(beforeX + 50, m.windowLeft(), 0.01f);
         clock.advance(500);
         m.claimEnded(0, body[0] + 50, body[1] + 25, 700);
-        assertEquals(List.of("move 80.0,40.0"), sink.events);
+        assertEquals(List.of("move 50.0,25.0"), sink.events);
         assertFalse(m.longPressRightActive());
     }
 
@@ -192,10 +191,10 @@ public class FloatingMouseTest {
         // Holding the button and dragging moves body+cursor with it down:
         // a drag-and-drop.
         m.claimMoved(0, left[0] + 50, left[1], 50);
-        assertEquals(List.of("down LEFT", "move 80.0,0.0"), sink.events);
-        assertEquals(beforeX + 80, m.windowLeft(), 0.01f);
+        assertEquals(List.of("down LEFT", "move 50.0,0.0"), sink.events);
+        assertEquals(beforeX + 50, m.windowLeft(), 0.01f);
         m.claimEnded(0, left[0] + 50, left[1], 100);
-        assertEquals(List.of("down LEFT", "move 80.0,0.0", "up LEFT"), sink.events);
+        assertEquals(List.of("down LEFT", "move 50.0,0.0", "up LEFT"), sink.events);
     }
 
     @Test
@@ -207,6 +206,28 @@ public class FloatingMouseTest {
         m.claimMoved(0, wheel[0], wheel[1] + 20, 50);
         m.claimEnded(0, wheel[0], wheel[1] + 20, 100);
         assertTrue(sink.events.contains("down WHEEL_DOWN"));
+    }
+
+    @Test
+    public void wheelThumbFollowsDragClampsAndReturnsToCentre() {
+        final FloatingMouse m = mouse(new Sink(), new FakeScheduler());
+        final float[] wheel = centre(m, FloatingMouse.Part.WHEEL);
+        assertTrue(m.claimTouch(0, wheel[0], wheel[1], 0));
+        m.claimMoved(0, wheel[0], wheel[1] + 5, 20);
+        assertEquals(5f, m.wheelThumbOffset(), 0.001f);
+        m.claimMoved(0, wheel[0], wheel[1] + 150, 40);
+        final float max = m.bounds(FloatingMouse.Part.WHEEL).height() / 4f;
+        assertEquals(max, m.wheelThumbOffset(), 0.001f);
+        m.claimMoved(0, wheel[0], wheel[1] + 144, 60);
+        assertEquals(max - 6, m.wheelThumbOffset(), 0.001f);
+        m.claimEnded(0, wheel[0], wheel[1] + 144, 80);
+        assertEquals(0f, m.wheelThumbOffset(), 0.001f);
+
+        assertTrue(m.claimTouch(1, wheel[0], wheel[1], 100));
+        m.claimMoved(1, wheel[0], wheel[1] - 5, 120);
+        assertEquals(-5f, m.wheelThumbOffset(), 0.001f);
+        m.claimCancelled(140);
+        assertEquals(0f, m.wheelThumbOffset(), 0.001f);
     }
 
     @Test

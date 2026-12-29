@@ -106,6 +106,12 @@ final class KeyIcons {
             case KEYBOARD -> new Icon(keyboard(), 0.09f);
             case MOUSE -> new Icon(mouse(), 0.09f);
             case GRIP -> new Icon(grip(), 0.09f);
+            case "menu" -> new Icon(menu(), 0.08f);
+            case "menu_close" -> new Icon(close(), 0.10f);
+            case "keyboard_hidden" -> new Icon(keyboardHidden(), 0.08f);
+            case "keyboard_pinned" -> new Icon(keyboardPinned(), 0.08f);
+            case "touchscreen" -> new Icon(touchscreen(), 0.09f);
+            case "mouse_move" -> new Icon(mouseMove(), 0.09f);
             case FLOATING_MOUSE -> new Icon(floatingMouse(), 0.09f);
             case FULL_KEYBOARD -> new Icon(fullKeyboard(), 0.09f);
             case SWITCH_WINDOW -> new Icon(switchWindow(), 0.09f);
@@ -317,7 +323,80 @@ final class KeyIcons {
         return p;
     }
 
-    /** A mouse in a dashed-feeling frame: the floating window, not the strip. */
+    private static Path menu() {
+        final Path p = new Path();
+        p.addRoundRect(0.12f, 0.13f, 0.41f, 0.42f, 0.05f, 0.05f, Path.Direction.CW);
+        p.addRoundRect(0.12f, 0.57f, 0.41f, 0.86f, 0.05f, 0.05f, Path.Direction.CW);
+        p.addRoundRect(0.56f, 0.57f, 0.85f, 0.86f, 0.05f, 0.05f, Path.Direction.CW);
+        p.moveTo(0.70f, 0.09f);
+        p.lineTo(0.90f, 0.29f);
+        p.lineTo(0.70f, 0.49f);
+        p.lineTo(0.50f, 0.29f);
+        p.close();
+        return p;
+    }
+
+    private static Path close() {
+        final Path p = new Path();
+        p.moveTo(0.19f, 0.19f);
+        p.lineTo(0.81f, 0.81f);
+        p.moveTo(0.81f, 0.19f);
+        p.lineTo(0.19f, 0.81f);
+        return p;
+    }
+
+    private static Path touchscreen() {
+        final Path p = new Path();
+        p.moveTo(0.38f, 0.61f);
+        p.lineTo(0.38f, 0.32f);
+        p.cubicTo(0.38f, 0.20f, 0.54f, 0.20f, 0.54f, 0.32f);
+        p.lineTo(0.54f, 0.51f);
+        p.lineTo(0.75f, 0.57f);
+        p.quadTo(0.85f, 0.61f, 0.82f, 0.71f);
+        p.lineTo(0.77f, 0.89f);
+        p.lineTo(0.50f, 0.89f);
+        p.lineTo(0.28f, 0.70f);
+        p.quadTo(0.21f, 0.62f, 0.30f, 0.58f);
+        p.close();
+        p.moveTo(0.25f, 0.36f);
+        p.cubicTo(0.17f, 0.05f, 0.68f, 0.02f, 0.67f, 0.36f);
+        return p;
+    }
+
+    private static Path keyboardHidden() {
+        final Path p = keyboard();
+        p.moveTo(0.06f, 0.08f);
+        p.lineTo(0.94f, 0.92f);
+        return p;
+    }
+
+    private static Path keyboardPinned() {
+        final Path p = keyboard();
+        final Matrix transform = new Matrix();
+        transform.setScale(1f, 0.78f);
+        transform.postTranslate(0, 0.33f);
+        p.transform(transform);
+        p.moveTo(0.57f, 0.10f);
+        p.lineTo(0.87f, 0.10f);
+        p.moveTo(0.65f, 0.10f);
+        p.lineTo(0.63f, 0.24f);
+        p.lineTo(0.57f, 0.30f);
+        p.lineTo(0.87f, 0.30f);
+        p.lineTo(0.81f, 0.24f);
+        p.lineTo(0.79f, 0.10f);
+        p.moveTo(0.72f, 0.30f);
+        p.lineTo(0.72f, 0.42f);
+        return p;
+    }
+
+    private static Path mouseMove() {
+        final Path p = arrow(0);
+        p.addPath(arrow(90));
+        p.addPath(arrow(180));
+        p.addPath(arrow(270));
+        return p;
+    }
+
     private static Path floatingMouse() {
         final Path p = new Path();
         final RectF frame = new RectF(0.04f, 0.04f, 0.96f, 0.96f);

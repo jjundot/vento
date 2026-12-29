@@ -9,8 +9,8 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * A column of buttons over the desktop, on the left edge, that can be dragged up
- * and down: the affordance {@link TapRegions} deliberately is not.
+ * Draggable controls over the desktop. The edge layout collapses to a handle.
+ * The floating layout keeps its shortcut row visible.
  *
  * <p>The two are alternatives to each other and never meet (the regions are a
  * classification of <em>taps</em> inside the gesture layer, and this claims
@@ -21,7 +21,7 @@ import java.util.Set;
  * <p>This class is the <em>model</em> and draws nothing: the view asks for
  * {@link #items()} and {@link #grip()} and paints them.
  *
- * <p><b>It starts collapsed</b> to a small handle on the left edge, centred on
+ * <p><b>The edge layout starts collapsed</b> to a small handle, centred on
  * where the column would sit ({@link #handle()}): {@link #visible()} is whether
  * the toolbar exists at all, {@link #expanded()} whether the column is out.
  * A tap on the handle expands it, and it collapses again after
@@ -59,6 +59,10 @@ public final class Toolbar implements TouchRouter.Claim {
          */
         default void toolbarMoved(float fraction) {
         }
+
+        default void toolbarMoved(float x, float y) {
+            toolbarMoved(y);
+        }
     }
 
     /** One target, in view pixels; {@code item} is null for the grip. */
@@ -86,6 +90,7 @@ public final class Toolbar implements TouchRouter.Claim {
 
     private final Config cfg;
     private final Scheduler scheduler;
+    private final boolean floating;
     private Listener listener;
 
     private List<Item> defs = List.of();
@@ -95,12 +100,13 @@ public final class Toolbar implements TouchRouter.Claim {
     private Bounds handle;
 
     private int viewW, viewH;
-    private float insetLeft, insetTop, insetBottom;
+    private float insetLeft, insetTop, insetRight, insetBottom;
     private boolean visible;
     private boolean expanded;
 
     /** Where the column sits in the band it may occupy, 0 at the top. */
     private float fraction = 0.35f;
+    private float fractionX = 0.5f;
 
     private static final int NONE = Integer.MIN_VALUE;
 
@@ -108,7 +114,7 @@ public final class Toolbar implements TouchRouter.Claim {
     private Item activeItem;
     private boolean dragging;
     private boolean pressingHandle;
-    private float pressY, pressTop;
+    private float pressX, pressY, pressLeft, pressTop;
     private long spare;         // extra fingers: claimed so they cannot reach the pad, then ignored
 
     /**
@@ -124,8 +130,20 @@ public final class Toolbar implements TouchRouter.Claim {
     };
 
     public Toolbar(Config cfg, Scheduler scheduler) {
+        this(cfg, scheduler, false);
+    }
+
+    public Toolbar(Config cfg, Scheduler scheduler, boolean floating) {
         this.cfg = cfg;
         this.scheduler = scheduler;
+        this.floating = floating;
+        if (floating) {
+            fraction = 0.5f;
+        }
+    }
+
+    public boolean floating() {
+        return floating;
     }
 
     /**
@@ -180,11 +198,16 @@ public final class Toolbar implements TouchRouter.Claim {
      * inset of it).
      */
     public void setInsets(float left, float top, float bottom) {
-        if (left == insetLeft && top == insetTop && bottom == insetBottom) {
+        setInsets(left, top, 0, bottom);
+    }
+
+    public void setInsets(float left, float top, float right, float bottom) {
+        if (left == insetLeft && top == insetTop && right == insetRight && bottom == insetBottom) {
             return;
         }
         insetLeft = left;
         insetTop = top;
+        insetRight = right;
         insetBottom = bottom;
         layout();
         changed();
@@ -195,9 +218,7 @@ public final class Toolbar implements TouchRouter.Claim {
     }
 
     /**
-     * Whether the toolbar exists at all. Showing it always starts collapsed
-     * to the handle, and hiding it collapses it too, so the column is never
-     * simply <em>there</em> when a session or a surface appears.
+     * Whether the toolbar exists at all. A visibility change closes the expanded controls.
      */
     public void setVisible(boolean v) {
         if (visible == v) {
@@ -207,6 +228,7 @@ public final class Toolbar implements TouchRouter.Claim {
         expanded = false;
         scheduler.removeCallbacks(autoHide);
         release();
+        layout();
         changed();
     }
 
@@ -235,12 +257,13 @@ public final class Toolbar implements TouchRouter.Claim {
             scheduler.removeCallbacks(autoHide);
             release();
         }
+        layout();
         changed();
     }
 
     /** Something touched the column: the auto-hide delay starts over. */
     private void noteActivity() {
-        if (!expanded || !visible) {
+        if (floating || !expanded || !visible) {
             return;
         }
         scheduler.removeCallbacks(autoHide);
@@ -272,6 +295,11 @@ public final class Toolbar implements TouchRouter.Claim {
         fraction = clamp(f, 0, 1);
         layout();
         changed();
+    }
+
+    public void setPosition(float x, float y) {
+        fractionX = clamp(x, 0, 1);
+        setPosition(y);
     }
 
     // ---- what the view draws ----------------------------------------------
@@ -315,11 +343,11 @@ public final class Toolbar implements TouchRouter.Claim {
     }
 
     public float left() {
-        return insetLeft;
+        return floating ? insetLeft + fractionX * horizontalBand() : insetLeft;
     }
 
     public float right() {
-        return insetLeft + cfg.toolbarButtonPx;
+        return left() + (floating ? defs.size() * floatingButtonWidth() : cfg.toolbarButtonPx);
     }
 
     public float top() {
@@ -332,7 +360,11 @@ public final class Toolbar implements TouchRouter.Claim {
 
     /** The whole column, buttons and grip. Zero while there is nothing in it. */
     public float height() {
-        return defs.isEmpty() ? 0 : defs.size() * cfg.toolbarButtonPx + cfg.toolbarGripPx;
+        if (defs.isEmpty()) {
+            return 0;
+        }
+        return floating ? Math.min(cfg.toolbarButtonPx, Math.max(0, viewH - insetTop - insetBottom))
+                : defs.size() * cfg.toolbarButtonPx + cfg.toolbarGripPx;
     }
 
     // ---- layout ------------------------------------------------------------
@@ -342,11 +374,33 @@ public final class Toolbar implements TouchRouter.Claim {
         return Math.max(0, viewH - insetTop - insetBottom - height());
     }
 
+    private float floatingButtonWidth() {
+        return defs.isEmpty() ? 0 : Math.min(cfg.toolbarButtonPx,
+                Math.max(0, viewW - insetLeft - insetRight) / defs.size());
+    }
+
+    private float horizontalBand() {
+        return Math.max(0, viewW - insetLeft - insetRight - defs.size() * floatingButtonWidth());
+    }
+
+    private void layoutFloating() {
+        final float width = floatingButtonWidth();
+        final float left = left(), top = top(), bottom = bottom();
+        for (int i = 0; i < defs.size(); i++) {
+            final float x = left + i * width;
+            items.add(new Bounds(defs.get(i), x, top, x + width, bottom));
+        }
+    }
+
     private void layout() {
         items.clear();
         grip = null;
         handle = null;
         if (viewW <= 0 || viewH <= 0 || defs.isEmpty()) {
+            return;
+        }
+        if (floating) {
+            layoutFloating();
             return;
         }
         final float l = left(), r = right();
@@ -374,7 +428,7 @@ public final class Toolbar implements TouchRouter.Claim {
         if (!visible || defs.isEmpty()) {
             return false;
         }
-        if (!expanded) {
+        if (!floating && !expanded) {
             // Collapsed, the handle is the whole widget: a touch anywhere the
             // column would have covered is the desktop's, unclaimed.
             if (handle == null || !handle.contains(x, y)) {
@@ -410,7 +464,9 @@ public final class Toolbar implements TouchRouter.Claim {
         // on the grip is dragging from the first pixel, since there is nothing
         // else it could be doing.
         dragging = activeItem == null;
+        pressX = x;
         pressY = y;
+        pressLeft = left();
         pressTop = top();
         changed();
         return true;
@@ -423,14 +479,20 @@ public final class Toolbar implements TouchRouter.Claim {
             return;
         }
         noteActivity();
-        if (!dragging && Math.abs(y - pressY) > cfg.toolbarDragSlopPx) {
+        final float dx = x - pressX, dy = y - pressY;
+        final float distance = floating ? (float) Math.hypot(dx, dy) : Math.abs(dy);
+        if (!dragging && distance > cfg.toolbarDragSlopPx) {
             dragging = true;
             activeItem = null;  // it is a drag now, and the button does not fire
         }
         if (dragging) {
             final float b = band();
-            fraction = b <= 0 ? 0
-                    : clamp((pressTop + (y - pressY) - insetTop) / b, 0, 1);
+            if (b > 0) {
+                fraction = clamp((pressTop + dy - insetTop) / b, 0, 1);
+            }
+            if (floating && horizontalBand() > 0) {
+                fractionX = clamp((pressLeft + dx - insetLeft) / horizontalBand(), 0, 1);
+            }
             layout();
             changed();
         }
@@ -467,7 +529,11 @@ public final class Toolbar implements TouchRouter.Claim {
         noteActivity();
         if (wasDragging) {
             if (listener != null) {
-                listener.toolbarMoved(fraction);
+                if (floating) {
+                    listener.toolbarMoved(fractionX, fraction);
+                } else {
+                    listener.toolbarMoved(fraction);
+                }
             }
         } else if (item != null && item == itemAt(x, y) && listener != null) {
             // Still on the button it started on, which is the extension row's

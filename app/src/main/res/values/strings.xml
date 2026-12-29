@@ -247,12 +247,11 @@
     <string name="session_disconnect_confirm">Disconnect?</string>
     <string name="session_new_window">New window</string>
     <string name="hints_title">Controls</string>
-    <string name="hints_message">Tap the edge handle for connection info, the keyboard and the mouse; swipe back to disconnect. The rest of the screen controls the desktop.</string>
+    <string name="hints_message">Use the floating toolbar for the mouse, keyboard, and session menu.</string>
     <string name="hints_dismiss">Do not ask again</string>
     <string name="hints_region_disconnect">Disconnect</string>
     <string name="hints_region_information">Connection info</string>
     <string name="hints_region_keyboard">Keyboard</string>
-    <string name="hints_region_mouse">Mouse</string>
 
     <!-- the connection panel -->
     <string name="panel_close">Close</string>
@@ -327,4 +326,8 @@
     <string name="keyboard_capture_title">Capture system keyboard shortcuts</string>
     <string name="keyboard_capture_description">Enable Vento in Android Accessibility settings to forward external keyboard shortcuts to the focused remote desktop. Disable it there to stop capture. No screen content is read. Phone navigation and volume controls remain available. Some manufacturer-reserved shortcuts cannot be captured; another key-filtering accessibility service may conflict.</string>
     <string name="system_keyboard_capture_title">Disable phone system keyboard shortcuts</string>
+    <string name="session_shortcut_close">Close menu</string>
+    <string name="session_shortcut_switch_window">Switch window</string>
+    <string name="session_shortcut_info">Connection details</string>
+    <string name="session_shortcut_system_keyboard">System keyboard</string>
 </resources>
