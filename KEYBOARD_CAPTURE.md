@@ -7,7 +7,8 @@ Developed and device-tested on tag v10 (f93f996), then ported to the upstream ma
 On Android 36.1 and newer, use the single **Disable phone system keyboard
 shortcuts** switch in Vento settings. No accessibility service is required.
 Native capture applies to the focused session window and ends when leaving it.
-Android reserves some keys and shortcuts; long-press Escape to escape capture.
+Android reserves some keys and shortcuts. Native capture can display a system
+hint about holding Escape to exit; this is system UI, not a Vento toast.
 The public API is detected at runtime to retain the v10 Android build toolchain.
 
 For older systems, the optional accessibility fallback is available:
@@ -16,6 +17,19 @@ For older systems, the optional accessibility fallback is available:
 2. Open Vento settings > Capture system keyboard shortcuts.
 3. Enable the Vento service in Android Accessibility settings and return to the remote session.
 4. Disable the service in Accessibility settings to stop capture.
+
+### Esc exit hint during native capture
+
+If the system displays a long-press Esc exit hint during remote use, enable the
+same optional Vento accessibility service. While native capture is enabled, the
+service forwards only external-keyboard Esc directly to the focused remote
+desktop and consumes that event before normal dispatch. Other shortcuts retain
+the native capture path. This is intended to avoid the system Esc hint/timer;
+effectiveness on manufacturer ROMs needs device validation.
+
+With this service enabled, use phone Back/Home, app navigation, or the native
+capture setting to leave remote input; long-press Esc is sent to the remote
+desktop. Without the service, Android's native Esc behavior remains unchanged.
 
 Only a focused remote desktop or its external-display input controller receives external keyboard events. Other apps, dialogs, the soft keyboard, lock screen and picture-in-picture are excluded. Phone Back, Home, Recents, volume and power controls remain available. Screen contents are not requested or read. Keys are not logged. No root or global setting changes are required.
 

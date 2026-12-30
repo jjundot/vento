@@ -237,7 +237,7 @@ public final class SettingsActivity extends AppCompatToolbarActivity {
             });
             screen.addPreference(systemCapture);
             screen.addPreference(link(R.string.keyboard_capture_title,
-                    0,
+                    R.string.keyboard_capture_settings_summary,
                     () -> startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))));
             screen.addPreference(heading(R.string.settings_group_backends));
             for (String id : Backends.ids()) {

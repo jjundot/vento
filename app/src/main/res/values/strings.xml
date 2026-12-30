@@ -324,6 +324,7 @@
     <!-- a session started by another app or adb with an address, while that is not allowed -->
     <string name="session_external_launch_off">Ignoring connection request from external app.</string>
     <string name="keyboard_capture_title">Capture system keyboard shortcuts</string>
+    <string name="keyboard_capture_settings_summary">Optional accessibility service: forward external-keyboard Esc directly to the remote desktop, including when native shortcut capture is enabled. Try this if Android shows a long-press Esc exit hint. Enable Vento in Accessibility settings.</string>
     <string name="keyboard_capture_description">Enable Vento in Android Accessibility settings to forward external keyboard shortcuts to the focused remote desktop. Disable it there to stop capture. No screen content is read. Phone navigation and volume controls remain available. Some manufacturer-reserved shortcuts cannot be captured; another key-filtering accessibility service may conflict.</string>
     <string name="system_keyboard_capture_title">Disable phone system keyboard shortcuts</string>
     <string name="session_shortcut_close">Close menu</string>
