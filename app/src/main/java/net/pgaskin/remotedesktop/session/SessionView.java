@@ -890,7 +890,7 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
 
     /** Draw the phone-side widgets; called by the capture surface. */
     public void drawPhoneWidgets(Canvas c) {
-        chrome.drawFloatingMouse(c, floatingMouse);
+        drawFloatingMouse(c, 1f, 1f, cfg.dp(10));
         chrome.drawFullKeyboard(c, fullKeyboard);
         if (toolbar.visible() && phoneSurfaceW > 0 && phoneSurfaceH > 0
                 && getWidth() > 0 && getHeight() > 0) {
@@ -2107,13 +2107,12 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
             chrome.drawOverlay(c, overlay);
         }
         if (externalW <= 0) {
-            chrome.drawFloatingMouse(c, floatingMouse);
+            drawFloatingMouse(c, 1f, 1f, onExternalScreen() ? 18f : cfg.dp(10));
             chrome.drawFullKeyboard(c, fullKeyboard);
-        } else if (phoneSurfaceW > 0 && phoneSurfaceH > 0 && floatingMouse.visible()) {
-            final int save = c.save();
-            c.scale((float) getWidth() / phoneSurfaceW, (float) getHeight() / phoneSurfaceH);
-            chrome.drawFloatingMouse(c, floatingMouse);
-            c.restoreToCount(save);
+        } else if (phoneSurfaceW > 0 && phoneSurfaceH > 0) {
+            final float sx = (float) getWidth() / phoneSurfaceW;
+            final float sy = (float) getHeight() / phoneSurfaceH;
+            drawFloatingMouse(c, sx, sy, 18f);
         }
         if (keyboard.visible() && chrome.drawKeyboard(c, keyboard, getWidth(), cursor.screenY())) {
             postInvalidateOnAnimation();
@@ -2137,6 +2136,18 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         }
     }
 
+    private void drawFloatingMouse(Canvas c, float sx, float sy, float arrowSize) {
+        if (!floatingMouse.visible() || floatingMouse.windowRight() <= floatingMouse.windowLeft()) {
+            return;
+        }
+        final int save = c.save();
+        c.scale(sx, sy);
+        chrome.drawFloatingMouse(c, floatingMouse);
+        c.restoreToCount(save);
+        chrome.drawPointerArrow(c, floatingMouse.windowLeft() * sx,
+                floatingMouse.windowTop() * sy, arrowSize);
+    }
+
     private void drawCursor(Canvas c) {
         // Relative-pointer backends provide the cursor in the desktop image.
         if (cursor.isRelative() || cursorLocal) {
@@ -2146,6 +2157,12 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         final boolean returning = pointerReturnAnimator != null;
         final float x = returning ? viewport.toScreenX(virtualX) : cursor.screenX();
         final float y = returning ? viewport.toScreenY(virtualY) : cursor.screenY();
+        // The virtual mouse draws its own arrow when it shares the cursor hotspot.
+        if (externalW <= 0 && floatingMouse.visible()
+                && Math.abs(x - floatingMouse.windowLeft()) < 1f
+                && Math.abs(y - floatingMouse.windowTop()) < 1f) {
+            return;
+        }
         if (cursorShape != null && !cursorShape.isRecycled()) {
             chrome.drawCursor(c, cursorShape, cursorHotX, cursorHotY, x, y, bitmapPaint,
                     external ? 1f : viewport.getScale());
