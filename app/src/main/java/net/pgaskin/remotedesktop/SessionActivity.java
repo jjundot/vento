@@ -184,12 +184,12 @@ public final class SessionActivity extends Activity
         // where its own code would otherwise throw. Only when no session is
         // running: a session that started before a plugin lost its library is
         // still usable, and this screen attaches to it.
+        if (savedInstanceState != null) {
+            presentationDisplayId = savedInstanceState.getInt(STATE_PRESENTATION_DISPLAY, -1);
+            presentationMode = savedInstanceState.getParcelable(STATE_PRESENTATION_MODE);
+        }
         final Session running = Sessions.byKey(sessionKey(address));
         if (running != null && !running.isClosed()) {
-            if (savedInstanceState != null) {
-                presentationDisplayId = savedInstanceState.getInt(STATE_PRESENTATION_DISPLAY, -1);
-                presentationMode = savedInstanceState.getParcelable(STATE_PRESENTATION_MODE);
-            }
             start(address, backendId);
             return;
         }
@@ -257,13 +257,12 @@ public final class SessionActivity extends Activity
         setContentView(R.layout.activity_session);
         root = findViewById(android.R.id.content);
         if (!hostOnExternalDisplay() && view.getParent() == null) {
-            presentationDisplayId = -1;
-            presentationMode = null;
             // Below everything in the layout. Added in code because the view
             // takes its host and backend as constructor arguments.
             root.addView(view, 0, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT));
+            scheduleMaybeHost();
         }
         bindStatusPanel();
         prompts = new PromptDialogs(this, dialogs, this, connection != null);
@@ -288,7 +287,7 @@ public final class SessionActivity extends Activity
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        if (presentation != null) {
+        if (presentationDisplayId >= 0) {
             outState.putInt(STATE_PRESENTATION_DISPLAY, presentationDisplayId);
             outState.putParcelable(STATE_PRESENTATION_MODE, presentationMode);
         }
@@ -393,7 +392,11 @@ public final class SessionActivity extends Activity
                 || SecondaryDisplay.currentId(this) != Display.DEFAULT_DISPLAY) {
             return presentation != null;
         }
-        final Display display = SecondaryDisplay.external(this);
+        final DisplayManager dm = getSystemService(DisplayManager.class);
+        final Display remembered = dm != null && presentationDisplayId >= 0
+                ? dm.getDisplay(presentationDisplayId) : null;
+        final Display display = remembered != null && remembered.getState() != Display.STATE_OFF
+                ? remembered : SecondaryDisplay.external(this);
         if (display == null) {
             return false;
         }
@@ -430,6 +433,7 @@ public final class SessionActivity extends Activity
         }
         // Restore the selected mode across an activity recreation on the same display.
         final Display.Mode mode = presentationDisplayId == target && presentationMode != null
+                && java.util.Arrays.asList(display.getSupportedModes()).contains(presentationMode)
                 ? presentationMode : currentMode;
         final int width = mode.getPhysicalWidth();
         final int height = mode.getPhysicalHeight();
@@ -467,6 +471,11 @@ public final class SessionActivity extends Activity
                         | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
             }
             presentation.show();
+            if (w != null && w.getInsetsController() != null) {
+                final WindowInsetsController bars = w.getInsetsController();
+                bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                bars.hide(WindowInsets.Type.systemBars());
+            }
             SystemKeyboardCapture.apply(this, presentation.getWindow(), true);
             if (phoneSoftInputMode < 0) {
                 phoneSoftInputMode = getWindow().getAttributes().softInputMode;
@@ -1002,6 +1011,10 @@ public final class SessionActivity extends Activity
         // nothing to reconnect and no log to show yet.
         statusActions.setVisibility(s.ended() ? View.VISIBLE : View.GONE);
         loading.setVisibility(s.working() ? View.VISIBLE : View.GONE);
+        if (state == Backend.State.CONNECTED && capture != null && hasWindowFocus()) {
+            capture.requestFocus();
+            capture.syncCapture();
+        }
     }
 
     @Override

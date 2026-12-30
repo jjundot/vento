@@ -847,7 +847,10 @@ public final class Chrome {
     }
 
     public void drawPointerArrow(Canvas c, float x, float y) {
-        final float size = cfg.dp(14);
+        drawPointerArrow(c, x, y, cfg.dp(14));
+    }
+
+    public void drawPointerArrow(Canvas c, float x, float y, float size) {
         path.rewind();
         path.moveTo(x, y);
         path.lineTo(x + size * 0.7f, y + size * 0.63f);

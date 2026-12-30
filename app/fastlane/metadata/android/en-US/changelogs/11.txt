@@ -2,3 +2,5 @@ Check for updates automatically or from Settings, download through mirrors, and 
 Keep the selected external display mode during a session to prevent flickering on Xiaomi 14.
 Improve foldable remote control with a floating mouse, direct touch, two-finger gestures, and a draggable shortcut bar with window switching.
 Add a split keyboard with shortcuts, number and symbol pages, and swipe-up characters.
+Restore external-display fullscreen and mouse capture after reconnecting. Hide touch controls on the external display and keep the pointer size stable.
+Keep direct touch available with the floating mouse visible. Open the keyboard over the desktop and use familiar PC key positions.

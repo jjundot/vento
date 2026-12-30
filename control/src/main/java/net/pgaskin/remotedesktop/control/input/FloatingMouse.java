@@ -76,6 +76,7 @@ public final class FloatingMouse implements TouchRouter.Claim {
     // and a fold/unfold; the host persists them.
     private float fractionX = 0.62f, fractionY = 0.55f;
     private float winLeft, winTop, winW, winH;
+    private int sizingHeight;
 
     private final int[] ptrId = new int[TouchFrame.MAX_POINTERS];
     private final Part[] ptrPart = new Part[TouchFrame.MAX_POINTERS];
@@ -140,12 +141,18 @@ public final class FloatingMouse implements TouchRouter.Claim {
      * it: {@code surface = claim / touchScale}. Both 1 in the phone window.
      */
     public void setSurfaceSize(int w, int h, float touchScaleX, float touchScaleY) {
-        if (w == surfaceW && h == surfaceH
+        setSurfaceSize(w, h, touchScaleX, touchScaleY, h);
+    }
+
+    /** Use the full window height to size the mouse when the IME resizes the surface. */
+    public void setSurfaceSize(int w, int h, float touchScaleX, float touchScaleY, int windowHeight) {
+        if (w == surfaceW && h == surfaceH && windowHeight == sizingHeight
                 && touchScaleX == this.touchScaleX && touchScaleY == this.touchScaleY) {
             return;
         }
         surfaceW = w;
         surfaceH = h;
+        sizingHeight = windowHeight;
         this.touchScaleX = touchScaleX <= 0 ? 1f : touchScaleX;
         this.touchScaleY = touchScaleY <= 0 ? 1f : touchScaleY;
         layout();
@@ -269,7 +276,7 @@ public final class FloatingMouse implements TouchRouter.Claim {
         // size it first shipped at (190x300 dp covered too much desktop);
         // the parts below scale with it.
         winW = Math.min(cfg.dp(95), surfaceW * 0.36f);
-        winH = Math.min(winW * 1.23f, surfaceH * 0.34f);
+        winH = Math.min(winW * 1.23f, sizingHeight * 0.34f);
         // No clamping to the surface: the body may sit off screen.
         winLeft = fractionX * surfaceW;
         winTop = fractionY * surfaceH;

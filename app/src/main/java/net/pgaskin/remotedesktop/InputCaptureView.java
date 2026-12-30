@@ -8,6 +8,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 
 import net.pgaskin.remotedesktop.session.SessionView;
@@ -82,6 +83,8 @@ public final class InputCaptureView extends View {
      * on focus gain, on the Ctrl+Alt switch, and when settings return.
      */
     public void syncCapture() {
+        setPointerIcon(target.cursorLocal() ? null
+                : PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_NULL));
         if (target.config().mouseCapture && !target.cursorLocal()
                 && hasWindowFocus() && isFocused()) {
             requestPointerCapture();

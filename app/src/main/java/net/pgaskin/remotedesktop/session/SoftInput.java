@@ -185,8 +185,8 @@ final class SoftInput {
     }
 
     /**
-     * Track the IME's height, so the extension keyboard sits on top of it
-     * rather than behind it and the desktop is inset by both. A soft keyboard
+     * Track the IME's height, so the extension keyboard sits above it.
+     * A soft keyboard
      * dismissed with the back gesture also hides the extension row.
      *
      * @return whether anything changed, so the caller can update the insets

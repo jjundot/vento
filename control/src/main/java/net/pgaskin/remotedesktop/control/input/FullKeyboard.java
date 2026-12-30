@@ -35,6 +35,7 @@ import java.util.List;
  */
 public final class FullKeyboard implements TouchRouter.Claim {
     public static final float SHORTCUT_SCALE = 1.14f;
+    private static final float HALF_ROW_UNITS = 6f;
     private static final String TOGGLE_SYMBOLS = "symbols";
     private static final String TOGGLE_NUMBERS = "numbers";
 
@@ -275,7 +276,7 @@ public final class FullKeyboard implements TouchRouter.Claim {
 
     /** The centre thumb gap, in surface pixels. */
     public float gapPx() {
-        return Math.min(surfaceW * 0.14f, cfg.dp(115));
+        return Math.min(surfaceW * 0.09f, cfg.dp(75));
     }
 
     /** Keep the original key proportions as the outside padding and thumb gap shrink. */
@@ -286,7 +287,7 @@ public final class FullKeyboard implements TouchRouter.Claim {
         final float originalGap = Math.min(surfaceW * 0.18f, cfg.dp(150));
         final float originalHalf = (surfaceW - originalGap) / 2f - surfaceW * 0.042f;
         final float halfW = (surfaceW - gapPx()) / 2f;
-        return halfW / originalHalf;
+        return (halfW / HALF_ROW_UNITS) / (originalHalf / 5.6f);
     }
 
     /** The laid-out keys, bottom-anchored, split around the thumb gap. */
@@ -298,7 +299,7 @@ public final class FullKeyboard implements TouchRouter.Claim {
         final float rh = rowHeight();
         final float gap = gapPx();
         final float halfW = (surfaceW - gap) / 2f;
-        final float unit = halfW / 5.6f;
+        final float unit = halfW / HALF_ROW_UNITS;
         final List<Row> rows = switch (page) {
             case LETTERS -> letterRows;
             case NUMBERS -> numberRows;
@@ -668,18 +669,16 @@ public final class FullKeyboard implements TouchRouter.Claim {
     private static List<Row> layout(Page page) {
         final List<Row> rows = new ArrayList<>();
         rows.add(new Row(
-                List.of(mod("⇧", "shift", Keysym.SHIFT_R, 1f),
-                        mod("Ctrl", Keysym.CONTROL_L, 1.1f), mod("Alt", Keysym.ALT_L, 1f),
-                        mod("Win", "windows", Keysym.SUPER_L, 1f),
+                List.of(k("Esc", Keysym.ESCAPE),
+                        mod("⇧", "shift", Keysym.SHIFT_R, 1f),
                         mod("Option", "option", Keysym.ISO_LEVEL3_SHIFT, 1f),
                         mod("Command", "command", Keysym.SUPER_R, 1f),
                         rep("⌫", Keysym.BACKSPACE, 1f), rep("Del", Keysym.DELETE, 1f),
-                        k("Esc", Keysym.ESCAPE), rep("Tab", Keysym.TAB, 1f),
                         k("Ins", Keysym.INSERT), icon("Enter", "return", Keysym.RETURN, 1f),
-                        rep("↑", Keysym.UP, 1f), rep("↓", Keysym.DOWN, 1f),
-                        rep("←", Keysym.LEFT, 1f), rep("→", Keysym.RIGHT, 1f),
                         action("Paste", "paste", ExtensionKeyboard.ACTION_PASTE, 1f),
-                        rep("Home", Keysym.HOME, 1.3f), rep("End", Keysym.END, 1f)),
+                        rep("Home", Keysym.HOME, 1.3f), rep("End", Keysym.END, 1f),
+                        rep("←", Keysym.LEFT, 1f), rep("↑", Keysym.UP, 1f),
+                        rep("↓", Keysym.DOWN, 1f), rep("→", Keysym.RIGHT, 1f)),
                 List.of()));
         if (page != Page.LETTERS) {
             if (page == Page.NUMBERS) {
@@ -704,10 +703,19 @@ public final class FullKeyboard implements TouchRouter.Claim {
                     List.of(ks("v", "_"), ks("b", ":"), ks("n", ";"), ks("m", "/"),
                             rep("⌫", Keysym.BACKSPACE, 1.6f))));
         }
+        final Row firstKeyRow = rows.get(1);
+        final List<Spec> tabRow = new ArrayList<>();
+        tabRow.add(rep("Tab", Keysym.TAB, 1f));
+        tabRow.addAll(firstKeyRow.left());
+        rows.set(1, new Row(tabRow, firstKeyRow.right()));
         rows.add(new Row(
-                List.of(action(page == Page.SYMBOLS ? "ABC" : "符号", null, TOGGLE_SYMBOLS, 1.3f),
-                        action(page == Page.NUMBERS ? "ABC" : "123", null, TOGGLE_NUMBERS, 1.0f),
-                        ks(",", "<"), k("Space", ' ', 2.3f)),
+                List.of(mod("Ctrl", Keysym.CONTROL_L, 0.9f),
+                        mod("Win", "windows", Keysym.SUPER_L, 0.75f),
+                        mod("Alt", Keysym.ALT_L, 0.8f),
+                        action(page == Page.SYMBOLS ? "ABC" : "符号", null, TOGGLE_SYMBOLS, 0.95f),
+                        action(page == Page.NUMBERS ? "ABC" : "123", null, TOGGLE_NUMBERS, 0.8f),
+                        new Spec(ExtensionKeyboard.Key.normal(",", ',', 0), 0.6f, "<", '<'),
+                        k("Space", ' ', 1.2f)),
                 List.of(k("Space", ' ', 3.15f), ks(".", ">"),
                         icon("Enter", "return", Keysym.RETURN, 1.45f))));
         return rows;

@@ -65,6 +65,10 @@ public class FullKeyboardTest {
         final FullKeyboard k = keyboard(sink);
         final var shortcut = k.keys().getFirst();
         final var letter = k.keys().stream().filter(b -> b.key().label().equals("q")).findFirst().orElseThrow();
+        assertEquals("Esc", shortcut.key().label());
+        assertTrue(centre(k, "Home")[0] > 700);
+        assertTrue(centre(k, "End")[0] > centre(k, "Home")[0]);
+        assertTrue(centre(k, "←")[0] > centre(k, "End")[0]);
         assertEquals(shortcut.bottom(), letter.top(), 0.001f);
         assertEquals(72f * FullKeyboard.SHORTCUT_SCALE, shortcut.height(), 0.001f);
         tap(k, 0, "Home", 0);
@@ -162,7 +166,11 @@ public class FullKeyboardTest {
         assertEquals("q", display(k, "q"));
         final var symbols = k.keys().stream().filter(b -> b.key().label().equals("符号"))
                 .findFirst().orElseThrow();
-        assertEquals(0f, symbols.left(), 0.001f);
+        assertTrue(centre(k, "Ctrl")[0] < symbols.centreX());
+        assertEquals(centre(k, "Ctrl")[1], centre(k, "Win")[1], 0.001f);
+        assertEquals(centre(k, "Win")[1], centre(k, "Alt")[1], 0.001f);
+        assertTrue(centre(k, "Ctrl")[0] < centre(k, "Win")[0]);
+        assertTrue(centre(k, "Win")[0] < centre(k, "Alt")[0]);
         sink.events.clear();
         tap(k, 0, "符号", 600);
         assertTrue(sink.events.isEmpty());
@@ -176,11 +184,14 @@ public class FullKeyboardTest {
     public void splitKeypadFillsTheOuterEdgesAndScalesBothDimensions() {
         final FullKeyboard k = keyboard(new Sink());
         final var q = k.keys().stream().filter(b -> b.key().label().equals("q")).findFirst().orElseThrow();
+        final var tab = k.keys().stream().filter(b -> b.key().label().equals("Tab")).findFirst().orElseThrow();
         final var p = k.keys().stream().filter(b -> b.key().label().equals("p")).findFirst().orElseThrow();
         final float previousGap = 1400 * 0.18f;
         final float previousHalf = (1400 - previousGap) / 2f - 1400 * 0.042f;
-        assertEquals(1400 * 0.14f, k.gapPx(), 0.001f);
-        assertEquals(0f, q.left(), 0.001f);
+        assertEquals(1400 * 0.09f, k.gapPx(), 0.001f);
+        assertEquals(0f, tab.left(), 0.001f);
+        assertEquals(q.left(), tab.right(), 0.001f);
+        assertEquals(q.top(), tab.top(), 0.001f);
         assertEquals(1400f, p.right(), 0.001f);
         assertTrue(q.width() > (1400 - previousGap) / 2f / 5.6f);
         assertEquals(q.width() / (previousHalf / 5.6f), q.height() / 100f, 0.001f);

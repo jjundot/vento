@@ -57,6 +57,20 @@ public class FloatingMouseTest {
     }
 
     @Test
+    public void keyboardResizePreservesTheMouseSize() {
+        final FloatingMouse m = mouse(new Sink());
+        final float width = m.windowRight() - m.windowLeft();
+        final float height = m.windowBottom() - m.windowTop();
+
+        m.setSurfaceSize(1200, 300, 1f, 1f, 2400);
+        assertEquals(width, m.windowRight() - m.windowLeft(), 0.01f);
+        assertEquals(height, m.windowBottom() - m.windowTop(), 0.01f);
+
+        m.setSurfaceSize(1200, 2400, 1f, 1f, 2400);
+        assertEquals(height, m.windowBottom() - m.windowTop(), 0.01f);
+    }
+
+    @Test
     public void bodyDragMovesBodyAndCursorTogetherAndTapClicksLeft() {
         final Sink sink = new Sink();
         final FloatingMouse m = mouse(sink);
