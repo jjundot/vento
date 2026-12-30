@@ -103,6 +103,15 @@ public final class TouchRouter {
     }
 
     public boolean onTouchEvent(MotionEvent ev) {
+        return onTouchEvent(ev, false);
+    }
+
+    /** Dispatch a local input stream only to the controls that claim it. */
+    public boolean onControlsEvent(MotionEvent ev) {
+        return onTouchEvent(ev, true);
+    }
+
+    private boolean onTouchEvent(MotionEvent ev, boolean controlsOnly) {
         final TouchFrame.Action action = switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> TouchFrame.Action.DOWN;
             case MotionEvent.ACTION_MOVE -> TouchFrame.Action.MOVE;
@@ -117,10 +126,14 @@ public final class TouchRouter {
         for (int i = 0; i < ev.getPointerCount(); i++) {
             scratch.add(ev.getPointerId(i), ev.getX(i), ev.getY(i));
         }
-        return handle(scratch);
+        return handle(scratch, controlsOnly);
     }
 
     public boolean handle(TouchFrame f) {
+        return handle(f, false);
+    }
+
+    boolean handle(TouchFrame f, boolean controlsOnly) {
         if (optionalRecorder != null) {
             optionalRecorder.onFrame(f);
         }
@@ -137,6 +150,9 @@ public final class TouchRouter {
                         }
                     }
                 }
+                if (controlsOnly) {
+                    return false;
+                }
                 remember(id, x, y);
                 listener.touchBegan(id, x, y, f.time);
             }
@@ -145,6 +161,9 @@ public final class TouchRouter {
                     final int id = f.id[i];
                     if (trackable(id) && owner[id] != null) {
                         owner[id].claimMoved(id, f.x[i], f.y[i], f.time);
+                        continue;
+                    }
+                    if (controlsOnly) {
                         continue;
                     }
                     final int k = indexOf(id);
@@ -157,7 +176,9 @@ public final class TouchRouter {
                     lastY[k] = y;
                     listener.touchMoved(id, px, py, x, y, f.time);
                 }
-                listener.touchMoveFinished();
+                if (!controlsOnly) {
+                    listener.touchMoveFinished();
+                }
             }
             case UP -> {
                 final int i = clampIndex(f);
@@ -168,6 +189,9 @@ public final class TouchRouter {
                     owner[id] = null;
                     c.claimEnded(id, x, y, f.time);
                     return true;
+                }
+                if (controlsOnly) {
+                    return false;
                 }
                 final int k = indexOf(id);
                 final float px = k >= 0 ? lastX[k] : x, py = k >= 0 ? lastY[k] : y;

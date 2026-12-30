@@ -64,6 +64,37 @@ public class DesktopTouchTest {
     }
 
     @Test
+    public void localMouseOnlyReachesControlsThatClaimTheClick() {
+        final Fixture f = new Fixture();
+        f.router.addClaim(new TouchRouter.Claim() {
+            @Override public boolean claimTouch(int id, float x, float y, long t) {
+                return x < 100;
+            }
+            @Override public void claimMoved(int id, float x, float y, long t) {
+                f.events.add("control drag");
+            }
+            @Override public void claimEnded(int id, float x, float y, long t) {
+                f.events.add("control release");
+            }
+            @Override public void claimCancelled(long t) {}
+        });
+        final TouchFrame frame = new TouchFrame();
+        frame.set(TouchFrame.Action.DOWN, 0, 0);
+        frame.add(0, 150, 50);
+        assertEquals(false, f.router.handle(frame, true));
+        frame.set(TouchFrame.Action.DOWN, 0, 1);
+        frame.add(0, 50, 50);
+        assertEquals(true, f.router.handle(frame, true));
+        frame.set(TouchFrame.Action.MOVE, 0, 2);
+        frame.add(0, 150, 50);
+        f.router.handle(frame, true);
+        frame.set(TouchFrame.Action.UP, 0, 3);
+        frame.add(0, 150, 50);
+        f.router.handle(frame, true);
+        assertEquals(List.of("control drag", "control release"), f.events);
+    }
+
+    @Test
     public void tapAndDragUseDesktopCoordinatesAndReleaseTheButton() {
         final Fixture f = new Fixture();
         f.frame(TouchFrame.Action.DOWN, 0, 80, 90);

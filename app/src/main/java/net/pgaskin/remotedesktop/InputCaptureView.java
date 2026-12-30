@@ -11,7 +11,6 @@ import android.view.MotionEvent;
 import android.view.PointerIcon;
 import android.view.View;
 
-import net.pgaskin.remotedesktop.control.input.PhysicalMouse;
 import net.pgaskin.remotedesktop.session.SessionView;
 
 /**
@@ -130,9 +129,6 @@ public final class InputCaptureView extends View {
     @Override
     @SuppressLint("ClickableViewAccessibility")
     public boolean onTouchEvent(MotionEvent ev) {
-        if (target.cursorLocal() && PhysicalMouse.isMouse(ev)) {
-            return false;
-        }
         return forward(ev, target::onTouchEvent);
     }
 

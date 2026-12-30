@@ -8,3 +8,4 @@ Show cancellable progress during manual update checks and keep the update prompt
 Use English throughout the update UI. Pan with two fingers and scroll horizontally or vertically with three fingers.
 Restore remote cursor shapes and desktop-relative cursor sizing. Remove duplicate keyboard shortcuts and place the comma beside the period.
 Start external-display sessions with remote input capture. Press Ctrl+Alt to switch to local mode and show the toolbar and virtual mouse.
+Allow physical mouse clicks and drags on the toolbar and virtual mouse in external-display local mode.

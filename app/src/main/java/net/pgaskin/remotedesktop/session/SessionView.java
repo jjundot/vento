@@ -997,7 +997,7 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         // reach the gesture layer: its buttons are already unambiguous.
         if (PhysicalMouse.isMouse(ev)) {
             if (cursorLocal && onExternalScreen()) {
-                return false;
+                return router.onControlsEvent(ev);
             }
             if (!cursorLocal && mouse.onTouchEvent(ev)) {
                 return true;
