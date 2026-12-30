@@ -6,3 +6,5 @@ Restore external-display fullscreen and mouse capture after reconnecting. Hide t
 Keep direct touch available with the floating mouse visible. Open the keyboard over the desktop and use familiar PC key positions.
 Show cancellable progress during manual update checks and keep the update prompt open until the user closes it.
 Use English throughout the update UI. Pan with two fingers and scroll horizontally or vertically with three fingers.
+Restore remote cursor shapes and desktop-relative cursor sizing. Remove duplicate keyboard shortcuts and place the comma beside the period.
+Show the toolbar and virtual mouse on external displays in local mode. Ctrl+Alt hides the touch controls while the remote session captures input.

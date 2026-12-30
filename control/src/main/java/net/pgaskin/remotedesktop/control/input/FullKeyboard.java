@@ -670,11 +670,9 @@ public final class FullKeyboard implements TouchRouter.Claim {
         final List<Row> rows = new ArrayList<>();
         rows.add(new Row(
                 List.of(k("Esc", Keysym.ESCAPE),
-                        mod("⇧", "shift", Keysym.SHIFT_R, 1f),
                         mod("Option", "option", Keysym.ISO_LEVEL3_SHIFT, 1f),
                         mod("Command", "command", Keysym.SUPER_R, 1f),
-                        rep("⌫", Keysym.BACKSPACE, 1f), rep("Del", Keysym.DELETE, 1f),
-                        k("Ins", Keysym.INSERT), icon("Enter", "return", Keysym.RETURN, 1f),
+                        rep("Del", Keysym.DELETE, 1f), k("Ins", Keysym.INSERT),
                         action("Paste", "paste", ExtensionKeyboard.ACTION_PASTE, 1f),
                         rep("Home", Keysym.HOME, 1.3f), rep("End", Keysym.END, 1f),
                         rep("←", Keysym.LEFT, 1f), rep("↑", Keysym.UP, 1f),
@@ -688,8 +686,11 @@ public final class FullKeyboard implements TouchRouter.Claim {
                 rows.add(new Row(characters("!@#$%"), characters("^&*+=")));
                 rows.add(new Row(characters("~`{}|"), characters("\\<>\"'")));
             }
-            rows.add(new Row(characters("()[]-"), List.of(k("_", '_'), k(":", ':'),
-                    k(";", ';'), k("/", '/'), rep("⌫", Keysym.BACKSPACE, 1.6f))));
+            rows.add(new Row(
+                    List.of(mod("Shift", "shift", Keysym.SHIFT_L, 1f),
+                            k("(", '('), k(")", ')'), k("[", '['), k("]", ']'), k("-", '-')),
+                    List.of(k("_", '_'), k(":", ':'), k(";", ';'), k("/", '/'),
+                            rep("⌫", Keysym.BACKSPACE, 1.6f))));
         } else {
             rows.add(new Row(
                     List.of(ks("q", "1"), ks("w", "2"), ks("e", "3"), ks("r", "4"), ks("t", "5")),
@@ -714,9 +715,8 @@ public final class FullKeyboard implements TouchRouter.Claim {
                         mod("Alt", Keysym.ALT_L, 0.8f),
                         action(page == Page.SYMBOLS ? "ABC" : "符号", null, TOGGLE_SYMBOLS, 0.95f),
                         action(page == Page.NUMBERS ? "ABC" : "123", null, TOGGLE_NUMBERS, 0.8f),
-                        new Spec(ExtensionKeyboard.Key.normal(",", ',', 0), 0.6f, "<", '<'),
-                        k("Space", ' ', 1.2f)),
-                List.of(k("Space", ' ', 3.15f), ks(".", ">"),
+                        k("Space", ' ', 1.8f)),
+                List.of(k("Space", ' ', 2.55f), ks(",", "<"), ks(".", ">"),
                         icon("Enter", "return", Keysym.RETURN, 1.45f))));
         return rows;
     }

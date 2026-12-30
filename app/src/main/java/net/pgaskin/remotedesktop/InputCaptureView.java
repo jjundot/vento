@@ -11,6 +11,7 @@ import android.view.MotionEvent;
 import android.view.PointerIcon;
 import android.view.View;
 
+import net.pgaskin.remotedesktop.control.input.PhysicalMouse;
 import net.pgaskin.remotedesktop.session.SessionView;
 
 /**
@@ -29,10 +30,8 @@ import net.pgaskin.remotedesktop.session.SessionView;
  *
  * <p>Ctrl+Alt still switches between remote and local: the gesture is
  * recognised by the desktop view from the forwarded keys, and its listener
- * calls {@link #syncCapture} here. Local releases pointer capture and stops
- * forwarding, so the system pointer is free on the phone and the remote
- * cursor stays parked; the keyboard keeps reaching the desktop, which is
- * how Ctrl+Alt switches back.
+ * calls {@link #syncCapture} here. Local releases pointer capture so the
+ * physical mouse is free on the phone, and touch can use the session controls.
  */
 // No (Context, AttributeSet) constructor: the target is a constructor
 // argument, as with SessionView.
@@ -131,7 +130,7 @@ public final class InputCaptureView extends View {
     @Override
     @SuppressLint("ClickableViewAccessibility")
     public boolean onTouchEvent(MotionEvent ev) {
-        if (target.cursorLocal()) {
+        if (target.cursorLocal() && PhysicalMouse.isMouse(ev)) {
             return false;
         }
         return forward(ev, target::onTouchEvent);

@@ -66,6 +66,10 @@ public class FullKeyboardTest {
         final var shortcut = k.keys().getFirst();
         final var letter = k.keys().stream().filter(b -> b.key().label().equals("q")).findFirst().orElseThrow();
         assertEquals("Esc", shortcut.key().label());
+        assertTrue(k.keys().stream().filter(b -> b.top() == shortcut.top())
+                .noneMatch(b -> b.key().keysym() == Keysym.SHIFT_R
+                        || b.key().keysym() == Keysym.SHIFT_L
+                        || b.key().keysym() == Keysym.BACKSPACE || b.key().keysym() == Keysym.RETURN));
         assertTrue(centre(k, "Home")[0] > 700);
         assertTrue(centre(k, "End")[0] > centre(k, "Home")[0]);
         assertTrue(centre(k, "←")[0] > centre(k, "End")[0]);
@@ -134,12 +138,12 @@ public class FullKeyboardTest {
     public void lockedAndExternalShiftMatchTheRenderedCaseAndOutput() {
         final Sink sink = new Sink();
         final FullKeyboard k = keyboard(sink);
-        tap(k, 0, "⇧", 0);
-        tap(k, 0, "⇧", 100);
+        tap(k, 0, "Shift", 0);
+        tap(k, 0, "Shift", 100);
         tap(k, 0, "a", 250);
         assertEquals("A", display(k, "a"));
         assertTrue(sink.events.contains("down " + (int) 'A'));
-        tap(k, 0, "⇧", 1000);
+        tap(k, 0, "Shift", 1000);
         assertEquals("a", display(k, "a"));
         k.setExternalShiftHeld(true);
         assertEquals("A", display(k, "a"));
@@ -158,6 +162,10 @@ public class FullKeyboardTest {
         assertTrue(centre(k, "p")[0] > centre(k, "l")[0]);
         assertTrue(k.keys().stream().noneMatch(b -> b.key().label().equals("中/英")));
         assertEquals(2, k.keys().stream().filter(b -> b.key().label().equals("Space")).count());
+        final var rightSpace = k.keys().stream().filter(b -> b.key().label().equals("Space"))
+                .reduce((left, right) -> right).orElseThrow();
+        assertTrue(rightSpace.centreX() < centre(k, ",")[0]);
+        assertTrue(centre(k, ",")[0] < centre(k, ".")[0]);
         tap(k, 0, "123", 0);
         assertTrue(sink.events.isEmpty());
         tap(k, 0, "1", 200);

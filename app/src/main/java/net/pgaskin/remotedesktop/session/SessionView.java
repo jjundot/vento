@@ -232,6 +232,7 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
     private int tileSize; // 0 is Mirror.DEFAULT_TILE
 
     private Bitmap cursorShape;
+    private int cursorHotX, cursorHotY;
 
     private enum MouseMode {
         TOUCH, MOUSE;
@@ -324,7 +325,7 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
 
                     @Override
                     public boolean tapControl(float x, float y) {
-                        final TapRegions.Region region = AppSettings.regionsShown(ctx)
+                        final TapRegions.Region region = showTouchControls() && AppSettings.regionsShown(ctx)
                                 ? tapRegions.hit(x, y, getWidth(), getHeight()) : null;
                         return region != null && regionTapped(region, x, y);
                     }
@@ -602,6 +603,8 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
             gestures.remoteCursorChanged(SystemClock.uptimeMillis());
         }
         cursorShape = shape;
+        cursorHotX = hotX;
+        cursorHotY = hotY;
         invalidate();
     }
 
@@ -889,6 +892,13 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
     public void drawPhoneWidgets(Canvas c) {
         chrome.drawFloatingMouse(c, floatingMouse);
         chrome.drawFullKeyboard(c, fullKeyboard);
+        if (toolbar.visible() && phoneSurfaceW > 0 && phoneSurfaceH > 0
+                && getWidth() > 0 && getHeight() > 0) {
+            final int save = c.save();
+            c.scale((float) phoneSurfaceW / getWidth(), (float) phoneSurfaceH / getHeight());
+            chrome.drawToolbar(c, toolbar, getWidth(), getHeight(), cursor.screenX(), cursor.screenY());
+            c.restoreToCount(save);
+        }
     }
 
     public boolean phoneWidgetsVisible() {
@@ -985,8 +995,13 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
     public boolean onTouchEvent(MotionEvent ev) {
         // An uncaptured mouse with a button down arrives as touch, and must not
         // reach the gesture layer: its buttons are already unambiguous.
-        if (!cursorLocal && PhysicalMouse.isMouse(ev) && mouse.onTouchEvent(ev)) {
-            return true;
+        if (PhysicalMouse.isMouse(ev)) {
+            if (cursorLocal && onExternalScreen()) {
+                return false;
+            }
+            if (!cursorLocal && mouse.onTouchEvent(ev)) {
+                return true;
+            }
         }
         final int action = ev.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
@@ -1133,10 +1148,15 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
 
     /** Set by the Ctrl+Alt gesture: the cursor belongs to the local desktop. */
     private boolean cursorLocal;
+    private boolean externalControls;
 
     /** Whether the cursor is local; read by the phone-side input surface. */
     public boolean cursorLocal() {
         return cursorLocal;
+    }
+
+    public boolean capturesSystemKeyboard() {
+        return !onExternalScreen() || !cursorLocal;
     }
 
     /**
@@ -1165,7 +1185,11 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         if (mouseSideButton(ev)) {
             return true;
         }
+        final boolean forward = capturesSystemKeyboard();
         captureGesture(ev);
+        if (!forward || !capturesSystemKeyboard()) {
+            return super.dispatchKeyEvent(ev);
+        }
         if (keys.onKeyEvent(ev, this::externalKeyTyped)) {
             return true;
         }
@@ -1255,8 +1279,7 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      * other key in between — switches the cursor between the remote desktop
      * and the local one. A real Ctrl+Alt+... combination disarms the gesture,
      * so Ctrl+Alt+Del and friends still reach the far end untouched. The
-     * modifier events themselves are never swallowed: the far end is owed the
-     * releases for the presses it already saw.
+     * held remote keys are released when leaving remote capture.
      */
     private void captureGesture(KeyEvent ev) {
         switch (ev.getKeyCode()) {
@@ -1284,16 +1307,22 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
      * drives the remote cursor. Local: capture released and physical-mouse
      * events swallowed at the entry points above, so the local cursor is
      * free for the window chrome and the remote cursor stays parked instead
-     * of trailing it as a second cursor. Keyboard input is unaffected either
-     * way, and the stored capture setting (and so the next session's
-     * default) is untouched.
+     * of trailing it as a second cursor. On an external display, switching
+     * also controls the touch widgets and physical keyboard forwarding.
      */
     private void toggleCursor() {
         cursorLocal = !cursorLocal;
+        if (onExternalScreen()) {
+            cancelTouches(SystemClock.uptimeMillis());
+            if (!cursorLocal) {
+                dismissSessionMenu();
+                setShortcutKeyboardVisible(false);
+            }
+            applyControls();
+        }
         if (cursorLocal) {
             mouse.cancel();
-            // The keyboard stays live in local mode (it is how Ctrl+Alt
-            // switches back), but anything held at the switch is let go:
+            // Anything held at the switch is let go:
             // its release may land on a local window instead, and a stuck
             // modifier at the far end looks like a broken keyboard. The
             // still-held half of the Ctrl+Alt chord is released here too;
@@ -1378,7 +1407,7 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
             virtualY = cursor.y();
         }
         mouseMode = mode;
-        floatingMouse.setVisible(mode == MouseMode.MOUSE && !onExternalScreen());
+        floatingMouse.setVisible(mode == MouseMode.MOUSE && showTouchControls());
         syncToolbarState();
         onCursorChanged();
     }
@@ -1810,6 +1839,10 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         return externalW > 0 || (display != null && display.getDisplayId() != Display.DEFAULT_DISPLAY);
     }
 
+    private boolean showTouchControls() {
+        return !onExternalScreen() || cursorLocal;
+    }
+
     // ---- RegionSink --------------------------------------------------------
 
     @Override
@@ -1876,6 +1909,7 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         chrome.toolbarChanged(toolbar);
         applyGestureExclusion();
         invalidate();
+        notifyPhoneWidgets();
     }
 
     @Override
@@ -1988,9 +2022,15 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
     /** Apply the session's shortcut bar and tap region preferences. */
     public void applyControls() {
         final Context ctx = getContext();
-        gestures.setRegions(AppSettings.regionsShown(ctx) ? tapRegions : null, this);
-        toolbar.setVisible(!onExternalScreen() && AppSettings.toolbarShown(ctx));
-        floatingMouse.setVisible(!onExternalScreen() && mouseMode == MouseMode.MOUSE);
+        final boolean external = onExternalScreen();
+        if (external != externalControls) {
+            externalControls = external;
+            cursorLocal = external;
+        }
+        final boolean show = showTouchControls();
+        gestures.setRegions(show && AppSettings.regionsShown(ctx) ? tapRegions : null, this);
+        toolbar.setVisible(show && AppSettings.toolbarShown(ctx));
+        floatingMouse.setVisible(show && mouseMode == MouseMode.MOUSE);
         syncToolbarState();
         applyGestureExclusion();
         invalidate();
@@ -2069,6 +2109,11 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         if (externalW <= 0) {
             chrome.drawFloatingMouse(c, floatingMouse);
             chrome.drawFullKeyboard(c, fullKeyboard);
+        } else if (phoneSurfaceW > 0 && phoneSurfaceH > 0 && floatingMouse.visible()) {
+            final int save = c.save();
+            c.scale((float) getWidth() / phoneSurfaceW, (float) getHeight() / phoneSurfaceH);
+            chrome.drawFloatingMouse(c, floatingMouse);
+            c.restoreToCount(save);
         }
         if (keyboard.visible() && chrome.drawKeyboard(c, keyboard, getWidth(), cursor.screenY())) {
             postInvalidateOnAnimation();
@@ -2097,13 +2142,17 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         if (cursor.isRelative() || cursorLocal) {
             return;
         }
-        if (onExternalScreen()) {
-            chrome.drawPointerArrow(c, cursor.screenX(), cursor.screenY(),
-                    24f * Viewport.clamp(cfg.cursorScale, 0.25f, 3f));
-        } else if (pointerReturnAnimator != null) {
-            chrome.drawPointerArrow(c, viewport.toScreenX(virtualX), viewport.toScreenY(virtualY));
+        final boolean external = onExternalScreen();
+        final boolean returning = pointerReturnAnimator != null;
+        final float x = returning ? viewport.toScreenX(virtualX) : cursor.screenX();
+        final float y = returning ? viewport.toScreenY(virtualY) : cursor.screenY();
+        if (cursorShape != null && !cursorShape.isRecycled()) {
+            chrome.drawCursor(c, cursorShape, cursorHotX, cursorHotY, x, y, bitmapPaint,
+                    external ? 1f : viewport.getScale());
+        } else if (external) {
+            chrome.drawPointerArrow(c, x, y, 18f * Viewport.clamp(cfg.cursorScale, 0.25f, 3f));
         } else {
-            chrome.drawPointerArrow(c, cursor.screenX(), cursor.screenY());
+            chrome.drawPointerArrow(c, x, y);
         }
     }
 

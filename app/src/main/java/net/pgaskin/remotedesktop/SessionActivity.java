@@ -237,6 +237,7 @@ public final class SessionActivity extends Activity
         inputPrefs = InputSettings.prefs(this).getAll();
         view = new SessionView(this, session.backend(), this,
                 InputSettings.config(this, getResources().getDisplayMetrics().density));
+        view.setCursorModeListener(this::syncSystemKeyboardCapture);
         // The connection's own options rather than the backend's: an app option
         // is not part of a backend's schema, so `Options.forConnection` drops
         // it. A session from the command line reads it from the same --es
@@ -476,7 +477,6 @@ public final class SessionActivity extends Activity
                 bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                 bars.hide(WindowInsets.Type.systemBars());
             }
-            SystemKeyboardCapture.apply(this, presentation.getWindow(), true);
             if (phoneSoftInputMode < 0) {
                 phoneSoftInputMode = getWindow().getAttributes().softInputMode;
             }
@@ -501,12 +501,14 @@ public final class SessionActivity extends Activity
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT));
             view.setCursorModeListener(() -> {
+                syncSystemKeyboardCapture();
                 if (capture != null) {
                     capture.syncCapture();
                 }
             });
             capture.requestFocus();
             capture.syncCapture();
+            syncSystemKeyboardCapture();
             Log.i(TAG, "desktop in Presentation on display " + target + " ("
                     + display.getName() + ", fixed session " + width + "x" + height
                     + ", mode " + mode.getModeId()
@@ -530,8 +532,9 @@ public final class SessionActivity extends Activity
                 root.removeView(capture);
                 capture = null;
             }
-            view.setCursorModeListener(null);
+            view.setCursorModeListener(this::syncSystemKeyboardCapture);
             view.setExternalDisplaySize(0, 0);
+            syncSystemKeyboardCapture();
             if (presentation != null) {
                 presentation.dismiss();
             }
@@ -609,8 +612,9 @@ public final class SessionActivity extends Activity
             capture = null;
         }
         if (view != null) {
-            view.setCursorModeListener(null);
+            view.setCursorModeListener(this::syncSystemKeyboardCapture);
             view.setExternalDisplaySize(0, 0);
+            syncSystemKeyboardCapture();
         }
         if (externalNote != null) {
             root.removeView(externalNote);
@@ -651,7 +655,8 @@ public final class SessionActivity extends Activity
 
     boolean captureHardwareKey(KeyEvent event) {
         // Let native capture handle its own Escape escape gesture and delivery.
-        if (SystemKeyboardCapture.supported() && SystemKeyboardCapture.enabled(this)) return false;
+        if (SystemKeyboardCapture.supported() && SystemKeyboardCapture.enabled(this)
+                && (view == null || view.capturesSystemKeyboard())) return false;
         if (view == null || locked() || isInPictureInPictureMode()) return false;
         final boolean desktopFocused = view.hasWindowFocus() && view.isFocused();
         final boolean controllerFocused = capture != null
@@ -878,8 +883,7 @@ public final class SessionActivity extends Activity
     protected void onResume() {
         super.onResume();
         KeyboardCaptureService.activate(this);
-        SystemKeyboardCapture.apply(this, getWindow(), true);
-        if (presentation != null) SystemKeyboardCapture.apply(this, presentation.getWindow(), true);
+        syncSystemKeyboardCapture();
         refreshSettings();
         if (capture != null) {
             // The capture setting may have changed on the settings screen.
@@ -898,6 +902,12 @@ public final class SessionActivity extends Activity
                 }
             });
         }
+    }
+
+    private void syncSystemKeyboardCapture() {
+        final boolean active = view == null || view.capturesSystemKeyboard();
+        SystemKeyboardCapture.apply(this, getWindow(), active);
+        if (presentation != null) SystemKeyboardCapture.apply(this, presentation.getWindow(), active);
     }
 
     /**
