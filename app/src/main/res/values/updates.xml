@@ -6,6 +6,7 @@
     <string name="update_available">Update available</string>
     <string name="update_offer">Vento %1$s is ready to download. Confirm installation in Android when the download finishes.</string>
     <string name="update_action">Update</string>
+    <string name="update_cancel">Cancel</string>
     <string name="update_install">Downloading update…</string>
     <string name="update_failed">Update failed. Check your connection and try again.</string>
     <string name="update_verify">Verifying package and signature…</string>

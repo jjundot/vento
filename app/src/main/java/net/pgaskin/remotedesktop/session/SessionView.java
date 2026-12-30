@@ -309,17 +309,12 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
                 new DesktopTouch.Target() {
                     @Override
                     public boolean isDirect() {
-                        return usesAbsolutePointer();
+                        return true;
                     }
 
                     @Override
                     public boolean movesPointer() {
                         return !usesAbsolutePointer() && !backend.viewOnly();
-                    }
-
-                    @Override
-                    public boolean scrollsVertically() {
-                        return !backend.viewOnly() && (externalW > 0 || AppSettings.immersive(ctx));
                     }
 
                     @Override

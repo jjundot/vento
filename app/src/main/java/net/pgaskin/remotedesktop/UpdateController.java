@@ -76,7 +76,7 @@ final class UpdateController {
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
                 progress = builder.setTitle(R.string.update_checking)
                         .setView(content)
-                        .setNegativeButton(android.R.string.cancel, (dialog, button) -> cancel())
+                        .setNegativeButton(R.string.update_cancel, (dialog, button) -> cancel())
                         .create();
                 progress.setCanceledOnTouchOutside(false);
                 progress.setOnCancelListener(dialog -> cancel());
@@ -122,7 +122,7 @@ final class UpdateController {
             final AlertDialog offer = Dialogs.builder(host)
                     .setTitle(R.string.update_available)
                     .setMessage(host.getString(R.string.update_offer, update.tag))
-                    .setNegativeButton(android.R.string.cancel, null)
+                    .setNegativeButton(R.string.update_cancel, null)
                     .setPositiveButton(R.string.update_action,
                             (dialog, button) -> download(host, update))
                     .create();
@@ -147,7 +147,7 @@ final class UpdateController {
         AlertDialog progress = Dialogs.builder(activity)
                 .setTitle(R.string.update_install)
                 .setMessage(update.tag)
-                .setNegativeButton(android.R.string.cancel, (dialog, button) -> dialog.cancel())
+                .setNegativeButton(R.string.update_cancel, (dialog, button) -> dialog.cancel())
                 .create();
         progress.setCanceledOnTouchOutside(false);
         progress.show();

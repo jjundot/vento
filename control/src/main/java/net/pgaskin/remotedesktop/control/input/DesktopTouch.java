@@ -8,7 +8,6 @@ public final class DesktopTouch implements TouchRouter.Listener {
         boolean isDirect();
         default boolean movesPointer() { return false; }
         default void movePointer(float dx, float dy) {}
-        default boolean scrollsVertically() { return false; }
         boolean tapControl(float x, float y);
         default void desktopTapped() {}
         boolean pointAt(float x, float y, boolean clampToDesktop);
@@ -25,24 +24,26 @@ public final class DesktopTouch implements TouchRouter.Listener {
     private final int longPressMs;
 
     private int count;
-    private boolean direct, pointerMotion, verticalScroll;
+    private boolean direct, pointerMotion;
     private float lastX, lastY;
-    private int first, second;
+    private int first, second, third;
     private float startX, startY, x, y, secondX, secondY;
     private float midX, midY, span;
+    private float thirdX, thirdY;
     private float multiStartX, multiStartY, secondStartX, secondStartY;
-    private enum TwoFingerMode { UNDECIDED, PAN, PINCH, SCROLL }
+    private enum TwoFingerMode { UNDECIDED, PAN, PINCH }
     private TwoFingerMode twoFingerMode = TwoFingerMode.UNDECIDED;
     private boolean multi, blocked, moved, rightClicked;
+    private boolean threeFingerScroll, scrollStarted;
     private int held;
     private final Runnable longPress = this::rightClick;
 
     public DesktopTouch(Config cfg, GestureRecognizer touchpad, MouseSink buttons, Target target,
                         Scheduler scheduler, float slop, int longPressMs) {
-        this.cfg = cfg;
-        this.wheel = new WheelSteps(buttons);
         this.touchpad = touchpad;
         this.buttons = buttons;
+        this.cfg = cfg;
+        this.wheel = new WheelSteps(buttons);
         this.target = target;
         touchpad.setOnDesktopTap(target::desktopTapped);
         this.scheduler = scheduler;
@@ -54,7 +55,6 @@ public final class DesktopTouch implements TouchRouter.Listener {
     public void touchBegan(int id, float x, float y, long t) {
         if (++count == 1) {
             pointerMotion = target.movesPointer();
-            verticalScroll = target.scrollsVertically();
             direct = pointerMotion || target.isDirect();
             if (direct) {
                 touchpad.cancelAll(t);
@@ -80,6 +80,14 @@ public final class DesktopTouch implements TouchRouter.Listener {
                 span = distance(this.x - x, this.y - y);
                 multi = true;
                 moved = !canTap;
+            } else if (count == 3 && !blocked) {
+                third = id;
+                thirdX = x;
+                thirdY = y;
+                midX = (this.x + secondX + thirdX) / 3f;
+                midY = (this.y + secondY + thirdY) / 3f;
+                threeFingerScroll = true;
+                moved = true;
             } else {
                 blocked = true;
             }
@@ -99,6 +107,9 @@ public final class DesktopTouch implements TouchRouter.Listener {
         } else if (id == second) {
             secondX = x;
             secondY = y;
+        } else if (threeFingerScroll && id == third) {
+            thirdX = x;
+            thirdY = y;
         }
     }
 
@@ -107,7 +118,18 @@ public final class DesktopTouch implements TouchRouter.Listener {
         if (!direct || blocked) {
             return;
         }
-        if (count == 2) {
+        if (threeFingerScroll) {
+            final float nextX = (x + secondX + thirdX) / 3f;
+            final float nextY = (y + secondY + thirdY) / 3f;
+            final float dx = nextX - midX, dy = nextY - midY;
+            if (scrollStarted || distance(dx, dy) >= slop) {
+                scrollStarted = true;
+                final float sign = cfg.naturalScrolling ? -1f : 1f;
+                wheel.add(dx * sign, dy * sign, Math.max(1f, cfg.wheelStepPx));
+                midX = nextX;
+                midY = nextY;
+            }
+        } else if (count == 2) {
             final float nextX = (x + secondX) / 2;
             final float nextY = (y + secondY) / 2;
             final float nextSpan = distance(x - secondX, y - secondY);
@@ -117,14 +139,7 @@ public final class DesktopTouch implements TouchRouter.Listener {
                 // Compare midpoint travel with how far each finger would move
                 // during a symmetric pinch. Lock the first deliberate gesture.
                 if (travel >= slop && travel > spanChange / 2f) {
-                    if (verticalScroll && Math.abs(nextY - midY) > Math.abs(nextX - midX)) {
-                        twoFingerMode = TwoFingerMode.SCROLL;
-                        if (pointerMotion) {
-                            target.pointAt(midX, midY, false);
-                        }
-                    } else {
-                        twoFingerMode = TwoFingerMode.PAN;
-                    }
+                    twoFingerMode = TwoFingerMode.PAN;
                 } else if (spanChange >= slop) {
                     twoFingerMode = TwoFingerMode.PINCH;
                 }
@@ -134,12 +149,7 @@ public final class DesktopTouch implements TouchRouter.Listener {
             if (twoFingerMode != TwoFingerMode.UNDECIDED) {
                 final boolean pinching = twoFingerMode == TwoFingerMode.PINCH;
                 final float factor = pinching ? Math.max(slop, nextSpan) / Math.max(slop, span) : 1f;
-                if (twoFingerMode == TwoFingerMode.SCROLL) {
-                    final float dy = nextY - midY;
-                    wheel.add(0, cfg.naturalScrolling ? -dy : dy, Math.max(1f, cfg.wheelStepPx));
-                } else {
-                    target.transform(midX, midY, nextX, nextY, factor);
-                }
+                target.transform(midX, midY, nextX, nextY, factor);
                 midX = nextX;
                 midY = nextY;
                 if (pinching) {
@@ -171,6 +181,9 @@ public final class DesktopTouch implements TouchRouter.Listener {
         count--;
         if (!direct) {
             touchpad.touchEnded(id, prevX, prevY, x, y, t);
+        } else if (threeFingerScroll && count > 0) {
+            // Keep the remaining fingers from starting a pan or a click.
+            blocked = true;
         } else if (count == 0) {
             scheduler.removeCallbacks(longPress);
             if (!blocked && !multi && moved) {
@@ -245,6 +258,7 @@ public final class DesktopTouch implements TouchRouter.Listener {
     private void reset() {
         count = 0;
         direct = multi = blocked = moved = rightClicked = false;
+        threeFingerScroll = scrollStarted = false;
         twoFingerMode = TwoFingerMode.UNDECIDED;
         wheel.reset();
     }

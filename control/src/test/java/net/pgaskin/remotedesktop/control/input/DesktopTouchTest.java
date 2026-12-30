@@ -13,7 +13,7 @@ import static org.junit.Assert.assertEquals;
 
 public class DesktopTouchTest {
     private static final class Fixture implements DesktopTouch.Target, MouseSink {
-        boolean mouseOnly, verticalScroll, recordTaps, relativeFallback, consumeTap;
+        boolean mouseOnly, recordTaps, relativeFallback, consumeTap;
         final Config config = Config.improved(1);
         final FakeScheduler scheduler = new FakeScheduler();
         final List<String> events = new ArrayList<>();
@@ -24,7 +24,6 @@ public class DesktopTouchTest {
 
         @Override public boolean isDirect() { return !relativeFallback; }
         @Override public boolean movesPointer() { return mouseOnly; }
-        @Override public boolean scrollsVertically() { return verticalScroll; }
 
         @Override
         public void movePointer(float dx, float dy) {
@@ -145,12 +144,9 @@ public class DesktopTouchTest {
     }
 
     @Test
-    public void fullscreenVerticalSwipeLocksToWheelAtCursorInMouseMode() {
+    public void verticalSwipePansEvenWhenTouchesNormallyMoveThePointer() {
         final Fixture f = new Fixture();
         f.mouseOnly = true;
-        f.verticalScroll = true;
-        f.config.wheelStepPx = 20;
-        f.config.naturalScrolling = false;
         f.frame(TouchFrame.Action.DOWN, 0, 50, 50);
         f.frame(TouchFrame.Action.DOWN, 1, 50, 50, 150, 50);
         f.frame(TouchFrame.Action.MOVE, 0, 50, 70, 150, 70);
@@ -159,9 +155,30 @@ public class DesktopTouchTest {
         f.frame(TouchFrame.Action.UP, 1, 25, 70, 175, 70);
         f.frame(TouchFrame.Action.UP, 0, 25, 70);
 
-        final int down = Button.WHEEL_DOWN.mask(), up = Button.WHEEL_UP.mask();
-        assertEquals(List.of("point at cursor", "down " + down, "up " + down, "down " + down, "up " + down,
-                "down " + up, "up " + up), f.events);
+        assertEquals(List.of("transform 100.0 50.0 100.0 70.0 1.0",
+                "transform 100.0 70.0 100.0 90.0 1.0",
+                "transform 100.0 90.0 100.0 70.0 1.0"), f.events);
+    }
+
+    @Test
+    public void threeFingerSwipeScrollsOnBothAxesAndStopsWhenAFingerLifts() {
+        final Fixture f = new Fixture();
+        f.config.wheelStepPx = 20;
+        f.config.naturalScrolling = false;
+        f.frame(TouchFrame.Action.DOWN, 0, 50, 50);
+        f.frame(TouchFrame.Action.DOWN, 1, 50, 50, 150, 50);
+        f.frame(TouchFrame.Action.DOWN, 2, 50, 50, 150, 50, 250, 50);
+        f.frame(TouchFrame.Action.MOVE, 0, 70, 70, 170, 70, 270, 70);
+        f.frame(TouchFrame.Action.MOVE, 0, 50, 50, 150, 50, 250, 50);
+        f.frame(TouchFrame.Action.UP, 2, 50, 50, 150, 50, 250, 50);
+        f.frame(TouchFrame.Action.MOVE, 0, 70, 70, 170, 70);
+        f.frame(TouchFrame.Action.UP, 1, 70, 70, 170, 70);
+        f.frame(TouchFrame.Action.UP, 0, 70, 70);
+
+        final int down = Button.WHEEL_DOWN.mask(), right = Button.WHEEL_RIGHT.mask();
+        final int up = Button.WHEEL_UP.mask(), left = Button.WHEEL_LEFT.mask();
+        assertEquals(List.of("down " + down, "up " + down, "down " + right, "up " + right,
+                "down " + up, "up " + up, "down " + left, "up " + left), f.events);
     }
 
     @Test
