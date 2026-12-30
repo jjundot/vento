@@ -2025,7 +2025,7 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         final boolean external = onExternalScreen();
         if (external != externalControls) {
             externalControls = external;
-            cursorLocal = external;
+            cursorLocal = false;
         }
         final boolean show = showTouchControls();
         gestures.setRegions(show && AppSettings.regionsShown(ctx) ? tapRegions : null, this);
