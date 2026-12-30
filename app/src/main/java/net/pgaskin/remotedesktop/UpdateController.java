@@ -1,68 +1,139 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package net.pgaskin.remotedesktop;
 
-import android.app.AlertDialog;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
+import android.widget.LinearLayout;
 import android.widget.Toast;
 import androidx.activity.ComponentActivity;
+import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.FileProvider;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleEventObserver;
 
+import com.google.android.material.progressindicator.LinearProgressIndicator;
+
 final class UpdateController {
     // All state transitions run on the main thread.
     private static boolean downloading;
-    private static java.util.function.Consumer<AppUpdate> pendingCheck;
+    private static Check pendingCheck;
 
     static void check(ComponentActivity activity, boolean manual) {
-        SharedPreferences prefs = activity.getSharedPreferences("updates", 0);
-        long age = System.currentTimeMillis() - prefs.getLong("lastCheck", 0);
+        final long lastCheck = activity.getSharedPreferences("updates", 0).getLong("lastCheck", 0);
+        final long age = System.currentTimeMillis() - lastCheck;
         if (!manual && age >= 0 && age < 86400000L) return;
         if (downloading) {
             if (manual) toast(activity, R.string.update_busy);
             return;
         }
-        if (manual) toast(activity, R.string.update_checking);
-
-        // Opening Settings during the startup check transfers its result to that screen.
-        boolean checking = pendingCheck != null;
-        if (checking && !manual) return;
-        pendingCheck = update -> {
-            if (!visible(activity)) return;
-            if (update == null) {
-                if (manual) toast(activity, R.string.update_failed);
-                return;
-            }
-            prefs.edit().putLong("lastCheck", System.currentTimeMillis()).apply();
-            if (update.code <= BuildConfig.VERSION_CODE) {
-                if (manual) toast(activity, R.string.update_current);
-                return;
-            }
-            new AlertDialog.Builder(activity)
-                    .setMessage(activity.getString(R.string.update_offer, update.tag))
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(R.string.update_install,
-                            (dialog, button) -> download(activity, update))
-                    .show();
-        };
-        if (checking) return;
-        new Thread(() -> {
-            try {
-                AppUpdate update = AppUpdate.latest();
-                activity.runOnUiThread(() -> finishCheck(update));
-            } catch (Exception e) {
-                activity.runOnUiThread(() -> finishCheck(null));
-            }
-        }, "update-check").start();
+        if (pendingCheck != null) {
+            // Opening Settings during the startup check reuses the same request.
+            if (manual) pendingCheck.attach(activity, true);
+            return;
+        }
+        final Check check = new Check();
+        pendingCheck = check;
+        check.attach(activity, manual);
+        check.worker.start();
     }
 
-    private static void finishCheck(AppUpdate update) {
-        java.util.function.Consumer<AppUpdate> callback = pendingCheck;
-        pendingCheck = null;
-        callback.accept(update);
+    private static final class Check {
+        private ComponentActivity activity;
+        private boolean manual;
+        private AlertDialog progress;
+        private final LifecycleEventObserver lifecycle = (owner, event) -> {
+            if (event == Lifecycle.Event.ON_DESTROY) cancel();
+        };
+        private final Thread worker = new Thread(() -> {
+            AppUpdate update;
+            try {
+                update = AppUpdate.latest();
+            } catch (Exception e) {
+                update = null;
+            }
+            final AppUpdate result = update;
+            new Handler(Looper.getMainLooper()).post(() -> finish(result));
+        }, "update-check");
+
+        void attach(ComponentActivity host, boolean requested) {
+            if (activity == host && manual == requested) return;
+            detach();
+            activity = host;
+            manual = requested;
+            activity.getLifecycle().addObserver(lifecycle);
+            if (manual) {
+                final var builder = Dialogs.builder(activity);
+                final var context = builder.getContext();
+                final int padding = Dialogs.padding(activity);
+                final LinearLayout content = new LinearLayout(context);
+                content.setPadding(padding, Dialogs.dp(context, 20), padding, Dialogs.dp(context, 12));
+                final LinearProgressIndicator indicator = new LinearProgressIndicator(context);
+                indicator.setIndeterminate(true);
+                content.addView(indicator, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                progress = builder.setTitle(R.string.update_checking)
+                        .setView(content)
+                        .setNegativeButton(android.R.string.cancel, (dialog, button) -> cancel())
+                        .create();
+                progress.setCanceledOnTouchOutside(false);
+                progress.setOnCancelListener(dialog -> cancel());
+                progress.show();
+            }
+        }
+
+        private void detach() {
+            if (activity != null) {
+                activity.getLifecycle().removeObserver(lifecycle);
+                activity = null;
+            }
+            if (progress != null) {
+                progress.dismiss();
+                progress = null;
+            }
+        }
+
+        private void cancel() {
+            if (pendingCheck != this) return;
+            pendingCheck = null;
+            detach();
+            worker.interrupt();
+        }
+
+        private void finish(AppUpdate update) {
+            // A cancelled request must never replace the dialog for a retry.
+            if (pendingCheck != this) return;
+            pendingCheck = null;
+            final ComponentActivity host = activity;
+            detach();
+            if (!visible(host)) return;
+            if (update == null) {
+                if (manual) toast(host, R.string.update_failed);
+                return;
+            }
+            host.getSharedPreferences("updates", 0).edit()
+                    .putLong("lastCheck", System.currentTimeMillis()).apply();
+            if (update.code <= BuildConfig.VERSION_CODE) {
+                if (manual) toast(host, R.string.update_current);
+                return;
+            }
+            final AlertDialog offer = Dialogs.builder(host)
+                    .setTitle(R.string.update_available)
+                    .setMessage(host.getString(R.string.update_offer, update.tag))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.update_action,
+                            (dialog, button) -> download(host, update))
+                    .create();
+            offer.setCanceledOnTouchOutside(false);
+            final LifecycleEventObserver dismissOnDestroy = (owner, event) -> {
+                if (event == Lifecycle.Event.ON_DESTROY) offer.dismiss();
+            };
+            host.getLifecycle().addObserver(dismissOnDestroy);
+            offer.setOnDismissListener(dialog -> host.getLifecycle().removeObserver(dismissOnDestroy));
+            offer.show();
+        }
     }
 
     private static boolean visible(ComponentActivity activity) {
@@ -73,11 +144,13 @@ final class UpdateController {
     private static void download(ComponentActivity activity, AppUpdate update) {
         if (downloading) return;
         downloading = true;
-        AlertDialog progress = new AlertDialog.Builder(activity)
+        AlertDialog progress = Dialogs.builder(activity)
                 .setTitle(R.string.update_install)
                 .setMessage(update.tag)
                 .setNegativeButton(android.R.string.cancel, (dialog, button) -> dialog.cancel())
-                .show();
+                .create();
+        progress.setCanceledOnTouchOutside(false);
+        progress.show();
         Thread worker = new Thread(() -> {
             Intent install = null;
             try {

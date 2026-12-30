@@ -4,3 +4,4 @@ Improve foldable remote control with a floating mouse, direct touch, two-finger 
 Add a split keyboard with shortcuts, number and symbol pages, and swipe-up characters.
 Restore external-display fullscreen and mouse capture after reconnecting. Hide touch controls on the external display and keep the pointer size stable.
 Keep direct touch available with the floating mouse visible. Open the keyboard over the desktop and use familiar PC key positions.
+Show cancellable progress during manual update checks and keep the update prompt open until the user closes it.

@@ -3,8 +3,10 @@
     <string name="update_busy">An update is already in progress</string>
     <string name="update_checking">Checking for updates…</string>
     <string name="update_current">Vento is up to date</string>
-    <string name="update_offer">Download and install Vento %1$s? Android will ask you to confirm installation.</string>
-    <string name="update_install">Download and install</string>
+    <string name="update_available">Update available</string>
+    <string name="update_offer">Vento %1$s is ready to download. Confirm installation in Android when the download finishes.</string>
+    <string name="update_action">Update</string>
+    <string name="update_install">Downloading update…</string>
     <string name="update_failed">Update failed. Check your connection and try again.</string>
     <string name="update_verify">Verifying package and signature…</string>
     <string name="update_permission">Allow Vento to install apps and try again.</string>
